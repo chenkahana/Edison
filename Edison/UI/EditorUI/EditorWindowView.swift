@@ -179,7 +179,7 @@ private struct EditorSessionView: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(HubTheme.TypeRamp.size13Semibold)
-                .frame(width: 26, height: 24)
+                .frame(width: 28, height: 28)
         }
         .buttonStyle(.borderless)
         .help(help)
@@ -955,7 +955,7 @@ private struct EditorToolButton: View {
         Button(action: action) {
             Image(systemName: tool.symbolName)
                 .font(HubTheme.TypeRamp.size14Semibold)
-                .frame(width: 30, height: 26)
+                .frame(width: 30, height: 28)
                 .foregroundStyle(isSelected ? Color.white : HubTheme.textPrimary)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
