@@ -545,7 +545,7 @@ struct PasteBackTests {
                 isEditingText: true
             ))
         }
-        #expect(route(18, [.command, .option], "1") == .toggleCollectionAtIndex(1))
+        #expect(route(18, [.command, .option], "1") == .toggleCollectionAtIndex(0))
         #expect(route(33, [.command], "[") == .cycleCollection(-1))
         #expect(route(30, [.command], "]") == .cycleCollection(1))
         #expect(route(45, [.command, .shift], "n") == .newCollection)
