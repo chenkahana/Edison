@@ -313,18 +313,18 @@ final class ClipboardCoordinator: ObservableObject {
 
     /// What a card offers when it is dragged out of the Hub: the same representations a normal paste writes.
     func dragItemProvider(for item: ClipboardItem) -> NSItemProvider {
+        let provider: NSItemProvider
         switch item.payload {
         case let .text(value):
-            let provider = NSItemProvider()
+            provider = NSItemProvider()
             for (type, data) in sourceFormattedRepresentations(of: item, value: value) {
                 provider.registerDataRepresentation(forTypeIdentifier: type.rawValue, visibility: .all) { completion in
                     completion(data, nil)
                     return nil
                 }
             }
-            return provider
         case let .image(image):
-            let provider = NSItemProvider()
+            provider = NSItemProvider()
             let imagePath = image.imagePath
             provider.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) { completion in
                 do {
@@ -334,10 +334,11 @@ final class ClipboardCoordinator: ObservableObject {
                 }
                 return nil
             }
-            return provider
         case let .fileURL(url):
-            return NSItemProvider(object: url as NSURL)
+            provider = NSItemProvider(object: url as NSURL)
         }
+        ClipboardItemDrag.attach(itemID: item.id, to: provider)
+        return provider
     }
 
     /// Suppresses a payload without writing to the pasteboard (used by

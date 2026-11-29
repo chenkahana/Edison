@@ -23,6 +23,7 @@ struct HubListView: View {
     let onDelete: (UUID) -> Void
     let onEditImage: (UUID) -> Void
     let onOpen: (UUID) -> Void
+    let makeDragItemProvider: (ClipboardItem) -> NSItemProvider
     let scrollToSelection: (ScrollViewProxy, UUID?, Bool) -> Void
 
     var body: some View {
@@ -51,7 +52,8 @@ struct HubListView: View {
                             onShare: { onShare(item.id) },
                             onDelete: { onDelete(item.id) },
                             onEditImage: { onEditImage(item.id) },
-                            onOpen: { onOpen(item.id) }
+                            onOpen: { onOpen(item.id) },
+                            makeDragItemProvider: { makeDragItemProvider(item) }
                         )
                         .id(item.id)
                     }
@@ -95,6 +97,7 @@ struct HubListRowView: View {
     let onDelete: () -> Void
     var onEditImage: (() -> Void)?
     var onOpen: (() -> Void)?
+    let makeDragItemProvider: () -> NSItemProvider
 
     private var accent: Color { HubTheme.accentColor(for: item) }
     private var rowShape: RoundedRectangle {
@@ -152,6 +155,7 @@ struct HubListRowView: View {
         .contentShape(rowShape)
         .focusable()
         .focused($focusedField, equals: .card(item.id))
+        .onDrag(makeDragItemProvider)
         // Two separate onTapGesture modifiers left this to SwiftUI's gesture-conflict resolution,
         // which favoured the single tap; exclusively(before:) tries the double tap first instead.
         .gesture(

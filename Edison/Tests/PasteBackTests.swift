@@ -533,6 +533,23 @@ struct PasteBackTests {
         #expect(HubFocusTarget.syncedFocus(afterMovingSelectionTo: beta, currentFocus: .search) == .search)
         #expect(HubFocusTarget.syncedFocus(afterMovingSelectionTo: beta, currentFocus: nil) == nil)
     }
+
+    @Test("Collection shortcuts route through the key router, even while editing text")
+    func collectionShortcutsRoute() {
+        func route(_ code: UInt16, _ flags: NSEvent.ModifierFlags, _ chars: String?) -> HubKeyAction {
+            HubKeyInterception.route(HubKeyEventContext(
+                keyCode: code,
+                modifierFlags: flags,
+                characters: chars,
+                charactersIgnoringModifiers: chars,
+                isEditingText: true
+            ))
+        }
+        #expect(route(18, [.command, .option], "1") == .toggleCollectionAtIndex(1))
+        #expect(route(33, [.command], "[") == .cycleCollection(-1))
+        #expect(route(30, [.command], "]") == .cycleCollection(1))
+        #expect(route(45, [.command, .shift], "n") == .newCollection)
+    }
 }
 #elseif canImport(XCTest)
 import XCTest

@@ -445,6 +445,211 @@ enum AnnotationConstraint {
     }
 }
 
+enum EditorZoomCommand: Equatable {
+    case zoomIn
+    case zoomOut
+    case reset
+}
+
+enum EditorZoom {
+    static let minZoom: CGFloat = 0.25
+    static let maxZoom: CGFloat = 8.0
+    static let defaultZoom: CGFloat = 1.0
+    static let steps: [CGFloat] = [0.25, 0.33, 0.5, 0.67, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0]
+
+    static func clamped(_ zoom: CGFloat) -> CGFloat {
+        guard zoom.isFinite else { return defaultZoom }
+        return Swift.min(Swift.max(zoom, minZoom), maxZoom)
+    }
+
+    static func steppedIn(from zoom: CGFloat) -> CGFloat {
+        let current = clamped(zoom)
+        return steps.first(where: { $0 > current + 0.001 }) ?? maxZoom
+    }
+
+    static func steppedOut(from zoom: CGFloat) -> CGFloat {
+        let current = clamped(zoom)
+        return steps.last(where: { $0 < current - 0.001 }) ?? minZoom
+    }
+
+    static func pinch(baseZoom: CGFloat, magnification: CGFloat) -> CGFloat {
+        guard magnification.isFinite, magnification > 0 else { return clamped(baseZoom) }
+        return clamped(clamped(baseZoom) * magnification)
+    }
+
+    static func canZoomIn(_ zoom: CGFloat) -> Bool {
+        clamped(zoom) < maxZoom - 0.001
+    }
+
+    static func canZoomOut(_ zoom: CGFloat) -> Bool {
+        clamped(zoom) > minZoom + 0.001
+    }
+
+    static func isDefault(_ zoom: CGFloat) -> Bool {
+        abs(clamped(zoom) - defaultZoom) < 0.005
+    }
+
+    static func formattedPercentage(_ zoom: CGFloat) -> String {
+        "\(Int((clamped(zoom) * 100).rounded()))%"
+    }
+
+    static func command(forKeyCode keyCode: UInt16, characters: String, modifiers: NSEvent.ModifierFlags) -> EditorZoomCommand? {
+        let normalized = modifiers.intersection([.command, .option, .control, .shift])
+        let lower = characters.lowercased()
+        if normalized == [.command] {
+            if lower == "=" || lower == "+" || keyCode == 69 { return .zoomIn }
+            if lower == "-" || keyCode == 78 { return .zoomOut }
+            if lower == "0" || keyCode == 82 { return .reset }
+        } else if normalized == [.command, .shift] {
+            if lower == "+" || lower == "=" || keyCode == 24 { return .zoomIn }
+            if lower == "0" { return .reset }
+        }
+        return nil
+    }
+}
+
+struct EditorViewportTransform: Equatable {
+    let viewportSize: CGSize
+    let visibleImageRect: CGRect
+    let zoom: CGFloat
+    let padding: CGFloat
+    let fitScale: CGFloat
+    let displayScale: CGFloat
+    let contentSize: CGSize
+    let displayRect: CGRect
+
+    init(
+        viewportSize: CGSize,
+        visibleImageRect: CGRect,
+        zoom: CGFloat = EditorZoom.defaultZoom,
+        padding: CGFloat = 0
+    ) {
+        let clampedZoom = EditorZoom.clamped(zoom)
+        let safePadding = max(0, padding)
+        let safeViewport = CGSize(width: max(0, viewportSize.width), height: max(0, viewportSize.height))
+        let imageRect = visibleImageRect.standardized
+
+        self.viewportSize = safeViewport
+        self.visibleImageRect = imageRect
+        self.zoom = clampedZoom
+        self.padding = safePadding
+
+        guard imageRect.width > 0, imageRect.height > 0,
+              safeViewport.width > 0, safeViewport.height > 0 else {
+            self.fitScale = 1
+            self.displayScale = clampedZoom
+            self.contentSize = safeViewport
+            self.displayRect = CGRect(origin: .zero, size: safeViewport)
+            return
+        }
+
+        let usableWidth = max(1, safeViewport.width - safePadding * 2)
+        let usableHeight = max(1, safeViewport.height - safePadding * 2)
+        // Cap baseline fit at 2x so small captures don't start overly soft.
+        let fit = min(usableWidth / imageRect.width, usableHeight / imageRect.height, 2)
+        let scale = fit * clampedZoom
+        let scaledSize = CGSize(width: imageRect.width * scale, height: imageRect.height * scale)
+        let content = CGSize(
+            width: max(safeViewport.width, scaledSize.width + safePadding * 2),
+            height: max(safeViewport.height, scaledSize.height + safePadding * 2)
+        )
+
+        self.fitScale = fit
+        self.displayScale = scale
+        self.contentSize = content
+        self.displayRect = CGRect(
+            x: (content.width - scaledSize.width) * 0.5,
+            y: (content.height - scaledSize.height) * 0.5,
+            width: scaledSize.width,
+            height: scaledSize.height
+        )
+    }
+
+    var isScrollable: Bool {
+        contentSize.width > viewportSize.width + 0.5 || contentSize.height > viewportSize.height + 0.5
+    }
+
+    func toImagePoint(_ contentPoint: CGPoint, clamped: Bool = true) -> CGPoint {
+        guard displayRect.width > 0, displayRect.height > 0 else { return visibleImageRect.origin }
+        let rawX = (contentPoint.x - displayRect.minX) / displayRect.width
+        let rawY = (contentPoint.y - displayRect.minY) / displayRect.height
+        let normalizedX = clamped ? min(max(rawX, 0), 1) : rawX
+        let normalizedY = clamped ? min(max(rawY, 0), 1) : rawY
+        return CGPoint(
+            x: visibleImageRect.minX + normalizedX * visibleImageRect.width,
+            y: visibleImageRect.minY + (1 - normalizedY) * visibleImageRect.height
+        )
+    }
+
+    func toImagePoint(fromViewport viewportPoint: CGPoint, scrollOffset: CGPoint, clamped: Bool = true) -> CGPoint {
+        toImagePoint(
+            CGPoint(x: viewportPoint.x + scrollOffset.x, y: viewportPoint.y + scrollOffset.y),
+            clamped: clamped
+        )
+    }
+
+    func toDisplayPoint(_ imagePoint: CGPoint) -> CGPoint {
+        guard visibleImageRect.width > 0, visibleImageRect.height > 0 else { return displayRect.origin }
+        let normalizedX = (imagePoint.x - visibleImageRect.minX) / visibleImageRect.width
+        let normalizedY = (imagePoint.y - visibleImageRect.minY) / visibleImageRect.height
+        return CGPoint(
+            x: displayRect.minX + normalizedX * displayRect.width,
+            y: displayRect.minY + (1 - normalizedY) * displayRect.height
+        )
+    }
+
+    func toViewportPoint(fromImage imagePoint: CGPoint, scrollOffset: CGPoint) -> CGPoint {
+        let displayPoint = toDisplayPoint(imagePoint)
+        return CGPoint(x: displayPoint.x - scrollOffset.x, y: displayPoint.y - scrollOffset.y)
+    }
+
+    func frameFor(imageRect rect: CGRect) -> CGRect {
+        let origin = toDisplayPoint(CGPoint(x: rect.minX, y: rect.maxY))
+        let opposite = toDisplayPoint(CGPoint(x: rect.maxX, y: rect.minY))
+        return CGRect(
+            x: min(origin.x, opposite.x),
+            y: min(origin.y, opposite.y),
+            width: abs(opposite.x - origin.x),
+            height: abs(opposite.y - origin.y)
+        )
+    }
+
+    func hitTolerance(screenPoints: CGFloat) -> CGFloat {
+        guard displayScale > 0 else { return screenPoints }
+        return screenPoints / displayScale
+    }
+
+    func hitHandle(
+        at imagePoint: CGPoint,
+        in annotation: ScreenshotAnnotation,
+        screenTolerance: CGFloat = 10
+    ) -> ScreenshotAnnotationHandle? {
+        let tolerance = hitTolerance(screenPoints: screenTolerance)
+        return annotation.handles()
+            .map { ($0, hypot($0.point.x - imagePoint.x, $0.point.y - imagePoint.y)) }
+            .filter { $0.1 <= tolerance }
+            .min(by: { $0.1 < $1.1 })?
+            .0
+    }
+
+    func hitAnnotation(
+        at imagePoint: CGPoint,
+        in annotations: [ScreenshotAnnotation],
+        screenTolerance: CGFloat = 8
+    ) -> ScreenshotAnnotation? {
+        let tolerance = hitTolerance(screenPoints: screenTolerance)
+        return annotations.reversed().first(where: { $0.contains(imagePoint, tolerance: tolerance) })
+    }
+
+    func clampedCropRect(from start: CGPoint, to end: CGPoint, constrained: Bool) -> CGRect {
+        let raw = constrained
+            ? AnnotationConstraint.squareRect(start: start, end: end)
+            : CGRect(segmentFrom: start, to: end)
+        let clipped = raw.intersection(visibleImageRect)
+        return clipped.isNull ? .zero : clipped
+    }
+}
+
 struct ScreenshotDocumentSnapshot: Equatable {
     var cropRect: CGRect?
     var annotations: [ScreenshotAnnotation]

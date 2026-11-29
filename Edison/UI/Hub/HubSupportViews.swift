@@ -308,15 +308,8 @@ struct HubItemActionMenu: View {
         Button(item.isFavorite ? "Remove Favorite" : "Add Favorite", action: onToggleFavorite)
         if !collections.isEmpty {
             Menu("Collections") {
-                ForEach(collections) { collection in
-                    Button {
-                        onToggleCollectionMembership(collection.id)
-                    } label: {
-                        Label(
-                            collection.name,
-                            systemImage: isInCollection(collection.id) ? "checkmark.circle.fill" : "circle"
-                        )
-                    }
+                ForEach(Array(collections.enumerated()), id: \.element.id) { index, collection in
+                    collectionMenuButton(collection: collection, index: index)
                 }
             }
         }
@@ -326,6 +319,23 @@ struct HubItemActionMenu: View {
         Divider()
         Button(role: .destructive, action: onDelete) {
             Label("Delete", systemImage: "trash")
+        }
+    }
+
+    @ViewBuilder
+    private func collectionMenuButton(collection: ItemCollection, index: Int) -> some View {
+        let button = Button {
+            onToggleCollectionMembership(collection.id)
+        } label: {
+            Label(
+                collection.name,
+                systemImage: isInCollection(collection.id) ? "checkmark.circle.fill" : "circle"
+            )
+        }
+        if index < 9, let key = "\(index + 1)".first {
+            button.keyboardShortcut(KeyEquivalent(key), modifiers: [.command, .option])
+        } else {
+            button
         }
     }
 }
@@ -372,6 +382,9 @@ enum HubKeyAction: Equatable {
     case cancel
     case focusSearch
     case quickPaste(Int)
+    case toggleCollectionAtIndex(Int)
+    case cycleCollection(Int)
+    case newCollection
     case editItem
     case openItem
     case undo
@@ -402,6 +415,28 @@ enum HubKeyInterception {
 
         if context.keyCode == 48 {
             return .passToSystem
+        }
+
+        // Collection shortcuts (PLAN: collections, P25). They reuse HubWindowAccessor's matchers so the
+        // router and the collection tests agree: Opt+Cmd+1-9 toggles the selected item in that
+        // collection, Cmd+[ and Cmd+] cycle collections, Cmd+Shift+N starts a new one.
+        if let idx = HubWindowAccessor.collectionAssignmentIndex(
+            keyCode: context.keyCode,
+            modifierFlags: context.modifierFlags
+        ) {
+            return .toggleCollectionAtIndex(idx)
+        }
+        if let delta = HubWindowAccessor.collectionCycleDelta(
+            charactersIgnoringModifiers: context.charactersIgnoringModifiers,
+            modifierFlags: context.modifierFlags
+        ) {
+            return .cycleCollection(delta)
+        }
+        if HubWindowAccessor.isNewCollectionShortcut(
+            charactersIgnoringModifiers: context.charactersIgnoringModifiers,
+            modifierFlags: context.modifierFlags
+        ) {
+            return .newCollection
         }
 
         if modifiers == [.command] {
@@ -571,10 +606,17 @@ struct HubWindowAccessor: NSViewRepresentable {
     let onDeleteItem: () -> Void
     let onQuickLook: () -> Void
     let onQuickPaste: (Int) -> Void
+    let onToggleCollectionAtIndex: (Int) -> Void
+    let onCycleCollection: (Int) -> Void
+    let onNewCollection: () -> Void
     let onEditItem: () -> Void
     let onOpenItem: () -> Void
     let onUndo: () -> Void
     let onCommandHeldChanged: (Bool) -> Void
+
+    private static let digitKeyCodes: [UInt16: Int] = [
+        18: 0, 19: 1, 20: 2, 21: 3, 23: 4, 22: 5, 26: 6, 28: 7, 25: 8
+    ]
 
     static func confirmMode(
         keyCode: UInt16,
@@ -586,6 +628,37 @@ struct HubWindowAccessor: NSViewRepresentable {
         if modifiers == [.shift] { return .plainText }
         if modifiers.isEmpty { return .sourceFormatting }
         return nil
+    }
+
+    static func collectionAssignmentIndex(
+        keyCode: UInt16,
+        modifierFlags: NSEvent.ModifierFlags
+    ) -> Int? {
+        let modifiers = modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard modifiers == [.command, .option] else { return nil }
+        return digitKeyCodes[keyCode]
+    }
+
+    static func collectionCycleDelta(
+        charactersIgnoringModifiers: String?,
+        modifierFlags: NSEvent.ModifierFlags
+    ) -> Int? {
+        let modifiers = modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard modifiers == [.command] else { return nil }
+        switch charactersIgnoringModifiers {
+        case "[": return -1
+        case "]": return 1
+        default: return nil
+        }
+    }
+
+    static func isNewCollectionShortcut(
+        charactersIgnoringModifiers: String?,
+        modifierFlags: NSEvent.ModifierFlags
+    ) -> Bool {
+        let modifiers = modifierFlags.intersection(.deviceIndependentFlagsMask)
+        return modifiers == [.command, .shift]
+            && charactersIgnoringModifiers?.lowercased() == "n"
     }
 
     func makeCoordinator() -> Coordinator {
@@ -742,6 +815,12 @@ struct HubWindowAccessor: NSViewRepresentable {
                 parent.onFocusSearch()
             case let .quickPaste(idx):
                 parent.onQuickPaste(idx)
+            case let .toggleCollectionAtIndex(idx):
+                parent.onToggleCollectionAtIndex(idx)
+            case let .cycleCollection(delta):
+                parent.onCycleCollection(delta)
+            case .newCollection:
+                parent.onNewCollection()
             case .editItem:
                 parent.onEditItem()
             case .openItem:
