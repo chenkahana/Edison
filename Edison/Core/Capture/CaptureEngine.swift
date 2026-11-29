@@ -290,6 +290,210 @@ private func flippedGlobalRect(_ rect: CGRect) -> CGRect {
     return CGRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
 }
 
+struct AreaSelectionModifiers: OptionSet, Hashable {
+    let rawValue: UInt8
+
+    static let space = AreaSelectionModifiers(rawValue: 1 << 0)
+    static let shift = AreaSelectionModifiers(rawValue: 1 << 1)
+    static let option = AreaSelectionModifiers(rawValue: 1 << 2)
+
+    static func from(eventFlags: NSEvent.ModifierFlags, spaceHeld: Bool = false) -> AreaSelectionModifiers {
+        var result: AreaSelectionModifiers = []
+        if spaceHeld { result.insert(.space) }
+        if eventFlags.contains(.shift) { result.insert(.shift) }
+        if eventFlags.contains(.option) { result.insert(.option) }
+        return result
+    }
+}
+
+struct AreaSelectionDragState: Equatable {
+    let bounds: CGRect
+    private(set) var anchor: CGPoint
+    private(set) var pointer: CGPoint
+    private(set) var modifiers: AreaSelectionModifiers
+    private(set) var rect: CGRect
+
+    private var dragSignX: CGFloat = 1
+    private var dragSignY: CGFloat = 1
+    private var moveOriginRect: CGRect?
+    private var moveOriginPointer: CGPoint?
+
+    init(start: CGPoint, bounds: CGRect, modifiers: AreaSelectionModifiers = []) {
+        let normalizedBounds = bounds.standardized
+        self.bounds = normalizedBounds
+        let clampedStart = Self.clamp(start, to: normalizedBounds)
+        self.anchor = clampedStart
+        self.pointer = clampedStart
+        self.modifiers = modifiers
+        self.rect = CGRect(origin: clampedStart, size: .zero)
+        if modifiers.contains(.space) {
+            self.moveOriginRect = self.rect
+            self.moveOriginPointer = clampedStart
+        }
+    }
+
+    var selectionRect: CGRect? {
+        rect.width > 1 && rect.height > 1 ? rect : nil
+    }
+
+    mutating func updatePointer(_ rawPoint: CGPoint) {
+        if modifiers.contains(.space) {
+            pointer = rawPoint
+            updateMovedRect()
+            return
+        }
+
+        pointer = Self.clamp(rawPoint, to: bounds)
+        updateDragSigns()
+        rect = computeResizedRect()
+    }
+
+    mutating func setModifiers(_ newModifiers: AreaSelectionModifiers) {
+        guard newModifiers != modifiers else { return }
+        let wasSpace = modifiers.contains(.space)
+        let isSpace = newModifiers.contains(.space)
+        let wasOption = modifiers.contains(.option)
+        let isOption = newModifiers.contains(.option)
+        modifiers = newModifiers
+
+        if !wasSpace && isSpace {
+            moveOriginRect = rect
+            moveOriginPointer = pointer
+            return
+        }
+
+        if wasSpace && !isSpace {
+            moveOriginRect = nil
+            moveOriginPointer = nil
+            pointer = Self.clamp(pointer, to: bounds)
+            reanchorFromCurrentRect(centered: isOption)
+            return
+        }
+
+        if isSpace {
+            return
+        }
+
+        if wasOption != isOption {
+            reanchorFromCurrentRect(centered: isOption)
+            if !modifiers.contains(.shift) {
+                return
+            }
+        }
+
+        rect = computeResizedRect()
+    }
+
+    private mutating func updateMovedRect() {
+        guard let originRect = moveOriginRect, let originPointer = moveOriginPointer else { return }
+        let dx = pointer.x - originPointer.x
+        let dy = pointer.y - originPointer.y
+        let maxOriginX = max(bounds.minX, bounds.maxX - originRect.width)
+        let maxOriginY = max(bounds.minY, bounds.maxY - originRect.height)
+        let clampedX = min(max(originRect.origin.x + dx, bounds.minX), maxOriginX)
+        let clampedY = min(max(originRect.origin.y + dy, bounds.minY), maxOriginY)
+        rect = CGRect(x: clampedX, y: clampedY, width: originRect.width, height: originRect.height)
+    }
+
+    private mutating func reanchorFromCurrentRect(centered: Bool) {
+        if centered {
+            anchor = CGPoint(x: rect.midX, y: rect.midY)
+        } else {
+            anchor = CGPoint(
+                x: dragSignX >= 0 ? rect.minX : rect.maxX,
+                y: dragSignY >= 0 ? rect.minY : rect.maxY
+            )
+        }
+    }
+
+    private mutating func updateDragSigns() {
+        let dx = pointer.x - anchor.x
+        let dy = pointer.y - anchor.y
+        if dx != 0 { dragSignX = dx > 0 ? 1 : -1 }
+        if dy != 0 { dragSignY = dy > 0 ? 1 : -1 }
+    }
+
+    private func computeResizedRect() -> CGRect {
+        let dx = pointer.x - anchor.x
+        let dy = pointer.y - anchor.y
+
+        if modifiers.contains(.option) {
+            let maxHalfX = max(0, min(anchor.x - bounds.minX, bounds.maxX - anchor.x))
+            let maxHalfY = max(0, min(anchor.y - bounds.minY, bounds.maxY - anchor.y))
+            if modifiers.contains(.shift) {
+                let halfSide = min(max(abs(dx), abs(dy)), min(maxHalfX, maxHalfY))
+                return CGRect(
+                    x: anchor.x - halfSide,
+                    y: anchor.y - halfSide,
+                    width: halfSide * 2,
+                    height: halfSide * 2
+                )
+            }
+            let halfWidth = min(abs(dx), maxHalfX)
+            let halfHeight = min(abs(dy), maxHalfY)
+            return CGRect(
+                x: anchor.x - halfWidth,
+                y: anchor.y - halfHeight,
+                width: halfWidth * 2,
+                height: halfHeight * 2
+            )
+        }
+
+        if modifiers.contains(.shift) {
+            let signX = Self.resolvedAxisSign(
+                delta: dx,
+                preferred: dragSignX,
+                availablePositive: bounds.maxX - anchor.x,
+                availableNegative: anchor.x - bounds.minX
+            )
+            let signY = Self.resolvedAxisSign(
+                delta: dy,
+                preferred: dragSignY,
+                availablePositive: bounds.maxY - anchor.y,
+                availableNegative: anchor.y - bounds.minY
+            )
+            let maxX = max(0, signX > 0 ? bounds.maxX - anchor.x : anchor.x - bounds.minX)
+            let maxY = max(0, signY > 0 ? bounds.maxY - anchor.y : anchor.y - bounds.minY)
+            let side = min(max(abs(dx), abs(dy)), min(maxX, maxY))
+            let endX = anchor.x + signX * side
+            let endY = anchor.y + signY * side
+            return CGRect(
+                x: min(anchor.x, endX),
+                y: min(anchor.y, endY),
+                width: side,
+                height: side
+            )
+        }
+
+        return CGRect(
+            x: min(anchor.x, pointer.x),
+            y: min(anchor.y, pointer.y),
+            width: abs(dx),
+            height: abs(dy)
+        )
+    }
+
+    private static func resolvedAxisSign(
+        delta: CGFloat,
+        preferred: CGFloat,
+        availablePositive: CGFloat,
+        availableNegative: CGFloat
+    ) -> CGFloat {
+        if delta != 0 { return delta > 0 ? 1 : -1 }
+        if preferred > 0 {
+            return availablePositive > 0 ? 1 : (availableNegative > 0 ? -1 : 1)
+        }
+        return availableNegative > 0 ? -1 : (availablePositive > 0 ? 1 : -1)
+    }
+
+    private static func clamp(_ point: CGPoint, to rect: CGRect) -> CGPoint {
+        CGPoint(
+            x: min(max(point.x, rect.minX), rect.maxX),
+            y: min(max(point.y, rect.minY), rect.maxY)
+        )
+    }
+}
+
 private enum SelectionMode {
     case area
     case window
@@ -309,8 +513,8 @@ private final class RegionSelectionSession: NSObject {
     private var eventMonitors: [Any] = []
     private let showMeasurements: Bool
 
-    private var dragStartPoint: CGPoint?
-    private var currentPoint: CGPoint?
+    private var dragState: AreaSelectionDragState?
+    private var isSpaceHeld = false
     private var mode: SelectionMode = .area
     private var completion: ((SelectionResult) -> Void)?
     /// The frame each display's overlay froze on at `begin()`, so a finished area selection can be
@@ -395,7 +599,15 @@ private final class RegionSelectionSession: NSObject {
     // Both closures capture [weak self], so they do not extend the session's lifetime
     // and are safe if called after the session is gone.
     private func startEventTracking() {
-        let localMask: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown, .mouseMoved]
+        let localMask: NSEvent.EventTypeMask = [
+            .leftMouseDown,
+            .leftMouseDragged,
+            .leftMouseUp,
+            .keyDown,
+            .keyUp,
+            .flagsChanged,
+            .mouseMoved
+        ]
         if let local = NSEvent.addLocalMonitorForEvents(matching: localMask, handler: { [weak self] event in
             guard let self else { return event }
             return handle(event)
@@ -420,21 +632,27 @@ private final class RegionSelectionSession: NSObject {
                 return nil
             }
             let location = NSEvent.mouseLocation
-            dragStartPoint = location
-            currentPoint = location
+            let bounds = displayRect(containing: location) ?? CGRect(origin: .zero, size: CGSize(width: 100_000, height: 100_000))
+            let modifiers = AreaSelectionModifiers.from(eventFlags: event.modifierFlags, spaceHeld: isSpaceHeld)
+            dragState = AreaSelectionDragState(start: location, bounds: bounds, modifiers: modifiers)
             updateSelectionRect()
             return nil
 
         case .leftMouseDragged:
             guard mode == .area else { return nil }
-            currentPoint = clampedToStartingDisplay(NSEvent.mouseLocation)
+            let modifiers = AreaSelectionModifiers.from(eventFlags: event.modifierFlags, spaceHeld: isSpaceHeld)
+            dragState?.setModifiers(modifiers)
+            dragState?.updatePointer(NSEvent.mouseLocation)
             updateSelectionRect()
             return nil
 
         case .leftMouseUp:
             guard mode == .area else { return nil }
-            currentPoint = clampedToStartingDisplay(NSEvent.mouseLocation)
-            let rect = makeSelectionRect()
+            let modifiers = AreaSelectionModifiers.from(eventFlags: event.modifierFlags, spaceHeld: isSpaceHeld)
+            dragState?.setModifiers(modifiers)
+            dragState?.updatePointer(NSEvent.mouseLocation)
+            let rect = dragState?.selectionRect
+            isSpaceHeld = false
             let resultDisplayID = displayID(containing: rect?.mid)
             finish(with: .area(rect ?? .zero, resultDisplayID, resultDisplayID.flatMap { frozenFrames[$0] }))
             return nil
@@ -443,16 +661,32 @@ private final class RegionSelectionSession: NSObject {
             updateHoverState()
             return nil
 
+        case .flagsChanged:
+            guard mode == .area, dragState != nil else { return event }
+            let modifiers = AreaSelectionModifiers.from(eventFlags: event.modifierFlags, spaceHeld: isSpaceHeld)
+            dragState?.setModifiers(modifiers)
+            updateSelectionRect()
+            return nil
+
         case .keyDown:
             switch event.keyCode {
             case 53:
                 finish(with: .cancelled)
             case 49:
-                mode = mode == .area ? .window : .area
-                dragStartPoint = nil
-                currentPoint = nil
-                updateSelectionRect()
-                updateHoverState()
+                if mode == .area, dragState != nil {
+                    if !event.isARepeat {
+                        isSpaceHeld = true
+                        let modifiers = AreaSelectionModifiers.from(eventFlags: event.modifierFlags, spaceHeld: true)
+                        dragState?.setModifiers(modifiers)
+                        updateSelectionRect()
+                    }
+                } else {
+                    mode = mode == .area ? .window : .area
+                    dragState = nil
+                    isSpaceHeld = false
+                    updateSelectionRect()
+                    updateHoverState()
+                }
             case 3:
                 if let displayID = displayID(containing: NSEvent.mouseLocation) {
                     finish(with: .display(displayID))
@@ -462,37 +696,21 @@ private final class RegionSelectionSession: NSObject {
             }
             return nil
 
+        case .keyUp:
+            guard event.keyCode == 49, isSpaceHeld else { return event }
+            isSpaceHeld = false
+            let modifiers = AreaSelectionModifiers.from(eventFlags: event.modifierFlags, spaceHeld: false)
+            dragState?.setModifiers(modifiers)
+            updateSelectionRect()
+            return nil
+
         default:
             return event
         }
     }
 
-    /// Keeps the drag on the display it started on, so the selection you see is exactly what gets
-    /// captured (a rect spanning two displays would otherwise be cut at the far one's edge).
-    private func clampedToStartingDisplay(_ point: CGPoint) -> CGPoint {
-        guard let dragStartPoint,
-              let frame = NSScreen.screens.first(where: { $0.frame.contains(dragStartPoint) })?.frame else {
-            return point
-        }
-        return CGPoint(
-            x: min(max(point.x, frame.minX), frame.maxX),
-            y: min(max(point.y, frame.minY), frame.maxY)
-        )
-    }
-
-    private func makeSelectionRect() -> CGRect? {
-        guard let dragStartPoint, let currentPoint else { return nil }
-        let rect = CGRect(
-            x: min(dragStartPoint.x, currentPoint.x),
-            y: min(dragStartPoint.y, currentPoint.y),
-            width: abs(currentPoint.x - dragStartPoint.x),
-            height: abs(currentPoint.y - dragStartPoint.y)
-        )
-        return rect.width > 1 && rect.height > 1 ? rect : nil
-    }
-
     private func updateSelectionRect() {
-        let rect = makeSelectionRect()
+        let rect = dragState?.selectionRect
         overlays.forEach {
             $0.selectionRect = rect
             $0.mode = mode
@@ -674,7 +892,12 @@ private final class SelectionOverlayView: NSView {
         ]
 
         let title = mode == .area ? "Drag to capture an area" : "Click a window to capture it"
-        let subtitle = "Space switches area/window, F captures the current display, Esc cancels"
+        let subtitle: String
+        if mode == .area && selectionRect != nil {
+            subtitle = "Hold Space to move, Shift for square, Option from center · Esc cancels"
+        } else {
+            subtitle = "Space switches area/window, F captures the current display, Esc cancels"
+        }
         NSAttributedString(string: title, attributes: attributes)
             .draw(in: CGRect(x: 24, y: bounds.height - 54, width: bounds.width - 48, height: 20))
         NSAttributedString(string: subtitle, attributes: subtitleAttributes)

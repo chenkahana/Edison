@@ -36,7 +36,7 @@ struct HubView: View {
     @AppStorage("hub.filter") private var filter: HubFilter = .all
     @AppStorage("hub.layoutMode") private var layoutMode: HubLayoutMode = .rail
     @State private var selectedItemID: UUID?
-    @State private var newCollectionName = ""
+    @State private var showNewCollectionAlert = false
     @State private var contentWidth: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
     @State private var showQuickLook = false
@@ -78,7 +78,7 @@ struct HubView: View {
         if let collection = appState.collections.first(where: { $0.id == appState.selectedCollectionID }) {
             return (
                 "“\(collection.name)” Is Empty",
-                "Right-click an item and choose Collections to add it here."
+                "Drag an item onto a collection, press ⌥⌘1–9, or right-click and choose Collections."
             )
         }
         if filter == .favorites {
@@ -162,6 +162,19 @@ struct HubView: View {
                     showsQuickPasteBadges = false
                     appState.pasteItem(itemID: items[idx].id)
                 },
+                onToggleCollectionAtIndex: { idx in
+                    guard let selectedItem,
+                          appState.toggleItem(selectedItem.id, inCollectionAt: idx) else {
+                        NSSound.beep()
+                        return
+                    }
+                },
+                onCycleCollection: { delta in
+                    appState.cycleSelectedCollection(delta: delta)
+                },
+                onNewCollection: {
+                    showNewCollectionAlert = true
+                },
                 onEditItem: {
                     guard let selectedItem, case .image = selectedItem.payload else { return }
                     appState.editImageItem(itemID: selectedItem.id)
@@ -201,6 +214,7 @@ struct HubView: View {
             }
             focusedField = nil
             showQuickLook = false
+            showNewCollectionAlert = false
             showsQuickPasteBadges = false
             resetSelectionToLatest()
             hubOpenSequence += 1
@@ -254,7 +268,7 @@ struct HubView: View {
             HubHeaderView(
                 filter: $filter,
                 layoutMode: $layoutMode,
-                newCollectionName: $newCollectionName,
+                showNewCollectionAlert: $showNewCollectionAlert,
                 focusedField: $focusedField,
                 resultCount: items.count,
                 onConfirm: { pasteSelectedItem(mode: $0) },
@@ -369,6 +383,7 @@ struct HubView: View {
                         onDelete: { appState.deleteItem(itemID: $0) },
                         onEditImage: { appState.editImageItem(itemID: $0) },
                         onOpen: { appState.openItem(itemID: $0) },
+                        makeDragItemProvider: { appState.dragItemProvider(for: $0) },
                         scrollToSelection: { proxy, itemID, opening in
                             scrollSelection(with: proxy, to: itemID, in: .list, opening: opening)
                         }

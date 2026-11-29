@@ -15,5 +15,18 @@
 	<true/>
 	<key>SUScheduledCheckInterval</key>
 	<integer>86400</integer>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Edison Clipboard Item Identifier</string>
+			<key>UTTypeIdentifier</key>
+			<string>com.chenkahana.edison.clipboard-item-id</string>
+		</dict>
+	</array>
 </dict>
 </plist>
