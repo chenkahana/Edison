@@ -330,9 +330,234 @@ struct HubItemActionMenu: View {
     }
 }
 
+// MARK: - HubKeyInterception
+
+struct HubKeyEventContext: Equatable {
+    let keyCode: UInt16
+    let modifierFlags: NSEvent.ModifierFlags
+    let characters: String?
+    let charactersIgnoringModifiers: String?
+    let isEditingText: Bool
+    let hasMarkedText: Bool
+    let isSearchFieldFocused: Bool
+    let isCardFocused: Bool
+    let isControlFocused: Bool
+
+    init(
+        keyCode: UInt16,
+        modifierFlags: NSEvent.ModifierFlags = [],
+        characters: String? = nil,
+        charactersIgnoringModifiers: String? = nil,
+        isEditingText: Bool = false,
+        hasMarkedText: Bool = false,
+        isSearchFieldFocused: Bool = false,
+        isCardFocused: Bool = false,
+        isControlFocused: Bool = false
+    ) {
+        self.keyCode = keyCode
+        self.modifierFlags = modifierFlags
+        self.characters = characters
+        self.charactersIgnoringModifiers = charactersIgnoringModifiers
+        self.isEditingText = isEditingText
+        self.hasMarkedText = hasMarkedText
+        self.isSearchFieldFocused = isSearchFieldFocused
+        self.isCardFocused = isCardFocused
+        self.isControlFocused = isControlFocused
+    }
+}
+
+enum HubKeyAction: Equatable {
+    case passToSystem
+    case confirm(ClipboardWriteMode)
+    case cancel
+    case focusSearch
+    case quickPaste(Int)
+    case editItem
+    case openItem
+    case undo
+    case deleteItem
+    case quickLook
+    case deleteSearchCharacter
+    case move(MoveCommandDirection)
+    case typeSearch(String)
+    case beginSearchComposition
+}
+
+enum HubKeyInterception {
+    private static let quickPasteKeyCodes: [UInt16: Int] = [
+        18: 0, 19: 1, 20: 2, 21: 3, 23: 4, 22: 5, 26: 6, 28: 7, 25: 8
+    ]
+    private static let reservedKeyCodes: Set<UInt16> = [36, 48, 49, 51, 53, 76, 117, 123, 124, 125, 126]
+
+    static func shouldInterceptSearchFieldKey(hasMarkedText: Bool) -> Bool {
+        !hasMarkedText
+    }
+
+    static func route(_ context: HubKeyEventContext) -> HubKeyAction {
+        if context.hasMarkedText {
+            return .passToSystem
+        }
+
+        let modifiers = context.modifierFlags.intersection([.command, .option, .control, .shift, .function])
+
+        if context.keyCode == 48 {
+            return .passToSystem
+        }
+
+        if modifiers == [.command] {
+            if context.charactersIgnoringModifiers?.lowercased() == "f" {
+                return .focusSearch
+            }
+            if let idx = quickPasteKeyCodes[context.keyCode] {
+                return .quickPaste(idx)
+            }
+            if !context.isEditingText {
+                if context.keyCode == 51 {
+                    return .deleteItem
+                }
+                switch context.charactersIgnoringModifiers?.lowercased() {
+                case "e": return .editItem
+                case "o": return .openItem
+                case "z": return .undo
+                default: break
+                }
+            }
+            return .passToSystem
+        }
+
+        if modifiers.contains(.command) || modifiers.contains(.control) {
+            return .passToSystem
+        }
+
+        if context.isEditingText {
+            return .passToSystem
+        }
+
+        if context.isControlFocused {
+            return (context.keyCode == 53 && modifiers.isEmpty) ? .cancel : .passToSystem
+        }
+
+        if let mode = HubWindowAccessor.confirmMode(
+            keyCode: context.keyCode,
+            modifierFlags: context.modifierFlags
+        ) {
+            return .confirm(mode)
+        }
+
+        if context.keyCode == 49 && modifiers.isEmpty {
+            if context.isCardFocused {
+                return .confirm(.sourceFormatting)
+            }
+            if context.isSearchFieldFocused {
+                return .typeSearch(" ")
+            }
+            return .quickLook
+        }
+
+        if context.keyCode == 53 && modifiers.isEmpty {
+            return .cancel
+        }
+
+        let nonFunctionModifiers = modifiers.subtracting(.function)
+        if nonFunctionModifiers.isEmpty {
+            switch context.keyCode {
+            case 51 where modifiers.isEmpty, 117:
+                return .deleteSearchCharacter
+            case 123: return .move(.left)
+            case 124: return .move(.right)
+            case 125: return .move(.down)
+            case 126: return .move(.up)
+            default: break
+            }
+        }
+
+        if let text = printableSearchText(
+            characters: context.characters,
+            modifierFlags: context.modifierFlags
+        ) {
+            return .typeSearch(text)
+        }
+
+        if isDeadKeyComposition(
+            keyCode: context.keyCode,
+            characters: context.characters,
+            charactersIgnoringModifiers: context.charactersIgnoringModifiers,
+            modifierFlags: context.modifierFlags
+        ) {
+            return .beginSearchComposition
+        }
+
+        return .passToSystem
+    }
+
+    static func printableSearchText(
+        characters: String?,
+        modifierFlags: NSEvent.ModifierFlags
+    ) -> String? {
+        let modifiers = modifierFlags.intersection([.command, .option, .control, .shift, .function])
+        guard modifiers.subtracting([.shift, .option]).isEmpty else { return nil }
+        guard let characters, !characters.isEmpty else { return nil }
+        guard isPrintableNonWhitespace(characters) else { return nil }
+        return characters
+    }
+
+    private static func isDeadKeyComposition(
+        keyCode: UInt16,
+        characters: String?,
+        charactersIgnoringModifiers: String?,
+        modifierFlags: NSEvent.ModifierFlags
+    ) -> Bool {
+        guard !reservedKeyCodes.contains(keyCode) else { return false }
+        let modifiers = modifierFlags.intersection([.command, .option, .control, .shift, .function])
+        guard modifiers.subtracting([.shift, .option]).isEmpty else { return false }
+        guard characters?.isEmpty == true,
+              let base = charactersIgnoringModifiers,
+              !base.isEmpty else { return false }
+        return isPrintableNonWhitespace(base)
+    }
+
+    private static func isPrintableNonWhitespace(_ text: String) -> Bool {
+        guard text.rangeOfCharacter(from: .controlCharacters.union(.whitespacesAndNewlines)) == nil else {
+            return false
+        }
+        return !text.unicodeScalars.contains { (0xF700...0xF8FF).contains($0.value) }
+    }
+
+    @MainActor
+    static func isTextInputResponder(_ responder: NSResponder?) -> Bool {
+        responder is NSTextView || responder is NSText
+    }
+
+    @MainActor
+    static func hasActiveMarkedText(in window: NSWindow?) -> Bool {
+        hasMarkedText(responder: window?.firstResponder)
+    }
+
+    @MainActor
+    static func hasMarkedText(responder: NSResponder?) -> Bool {
+        (responder as? any NSTextInputClient)?.hasMarkedText() ?? false
+    }
+
+    @MainActor
+    static func isControlResponder(_ responder: NSResponder?, excluding readerView: NSView?) -> Bool {
+        guard let responder, responder !== readerView, !isTextInputResponder(responder) else {
+            return false
+        }
+        return responder is NSControl
+    }
+
+    @MainActor
+    static func moveTextCaretToEnd(in window: NSWindow?) {
+        guard let textView = window?.firstResponder as? NSTextView else { return }
+        let end = (textView.string as NSString).length
+        textView.selectedRange = NSRange(location: end, length: 0)
+    }
+}
+
 // MARK: - HubWindowAccessor
 
 struct HubWindowAccessor: NSViewRepresentable {
+    let focusedField: HubFocusTarget?
     let onResolveWindow: (NSWindow?) -> Void
     let onMoveCommand: (MoveCommandDirection) -> Void
     let onConfirmSelection: () -> Void
@@ -341,6 +566,7 @@ struct HubWindowAccessor: NSViewRepresentable {
     let onCancel: () -> Void
     let onFocusSearch: () -> Void
     let onTypeSearch: (String) -> Void
+    let onBeginSearchComposition: () -> Void
     let onDeleteSearchCharacter: () -> Void
     let onDeleteItem: () -> Void
     let onQuickLook: () -> Void
@@ -356,7 +582,7 @@ struct HubWindowAccessor: NSViewRepresentable {
     ) -> ClipboardWriteMode? {
         guard keyCode == 36 || keyCode == 76 else { return nil }
         let modifiers = modifierFlags.intersection(.deviceIndependentFlagsMask)
-            .subtracting(.numericPad)
+            .subtracting([.numericPad, .capsLock])
         if modifiers == [.shift] { return .plainText }
         if modifiers.isEmpty { return .sourceFormatting }
         return nil
@@ -372,31 +598,30 @@ struct HubWindowAccessor: NSViewRepresentable {
         view.onAttachWindow = { [weak coordinator = context.coordinator] hostView, window in
             coordinator?.attach(view: hostView, to: window)
         }
-        view.onKeyDown = { [weak coordinator = context.coordinator] event in
-            coordinator?.handleKeyDown(event) ?? false
-        }
-        view.onFlagsChanged = { [weak coordinator = context.coordinator] event in
-            coordinator?.handleFlagsChanged(event)
-        }
         return view
     }
 
     func updateNSView(_ nsView: HubWindowReaderView, context: Context) {
         context.coordinator.parent = self
         nsView.onResolveWindow = onResolveWindow
-        nsView.onKeyDown = { [weak coordinator = context.coordinator] event in
-            coordinator?.handleKeyDown(event) ?? false
-        }
         nsView.resolveWindow()
     }
 
+    @MainActor
     final class Coordinator: NSObject, NSWindowDelegate {
         var parent: HubWindowAccessor
         private weak var window: NSWindow?
         private weak var readerView: HubWindowReaderView?
+        nonisolated(unsafe) private var eventMonitor: Any?
 
         init(parent: HubWindowAccessor) {
             self.parent = parent
+        }
+
+        deinit {
+            if let eventMonitor {
+                NSEvent.removeMonitor(eventMonitor)
+            }
         }
 
         func attach(view: HubWindowReaderView, to window: NSWindow?) {
@@ -405,16 +630,40 @@ struct HubWindowAccessor: NSViewRepresentable {
                 return
             }
 
+            if let eventMonitor {
+                NSEvent.removeMonitor(eventMonitor)
+                self.eventMonitor = nil
+            }
             self.window?.delegate = nil
             self.readerView = view
             self.window = window
             self.window?.delegate = self
             parent.onResolveWindow(window)
-            focusKeyboardHost()
+            if window != nil {
+                installEventMonitor()
+                focusKeyboardHostIfNeeded()
+            }
+        }
+
+        private func installEventMonitor() {
+            eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
+                guard let self,
+                      let window = self.window,
+                      window.isKeyWindow,
+                      event.window === window,
+                      window.attachedSheet == nil else {
+                    return event
+                }
+                if event.type == .flagsChanged {
+                    self.handleFlagsChanged(event)
+                    return event
+                }
+                return self.handleKeyDown(event) ? nil : event
+            }
         }
 
         func windowDidBecomeKey(_ notification: Notification) {
-            focusKeyboardHost()
+            focusKeyboardHostIfNeeded()
         }
 
         func windowDidResignKey(_ notification: Notification) {
@@ -435,18 +684,19 @@ struct HubWindowAccessor: NSViewRepresentable {
             return false
         }
 
-        private func focusKeyboardHost() {
-            guard let window,
-                  let readerView else { return }
+        private func focusKeyboardHostIfNeeded() {
+            guard let window, let readerView else { return }
 
-            DispatchQueue.main.async {
-                guard window.isKeyWindow else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, window.isKeyWindow else { return }
+                guard self.parent.focusedField == nil,
+                      !HubKeyInterception.isTextInputResponder(window.firstResponder) else { return }
                 window.makeFirstResponder(readerView)
             }
         }
 
         func handleFlagsChanged(_ event: NSEvent) {
-            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
             parent.onCommandHeldChanged(modifiers == [.command])
         }
 
@@ -454,122 +704,87 @@ struct HubWindowAccessor: NSViewRepresentable {
             guard let window,
                   event.window == window || window.isKeyWindow else { return false }
 
-            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command] {
-                switch event.charactersIgnoringModifiers?.lowercased() {
-                case "e":
-                    parent.onEditItem()
-                    return true
-                case "o":
-                    parent.onOpenItem()
-                    return true
-                case "z":
-                    parent.onUndo()
-                    return true
-                default:
-                    break
-                }
+            let firstResponder = window.firstResponder
+            let isEditingText = HubKeyInterception.isTextInputResponder(firstResponder)
+            let hasMarkedText = HubKeyInterception.hasMarkedText(responder: firstResponder)
+            let isSearchFieldFocused = parent.focusedField == .search
+            let isCardFocused: Bool
+            if case .card = parent.focusedField {
+                isCardFocused = true
+            } else {
+                isCardFocused = false
             }
+            let isControlFocused = !isEditingText && !isCardFocused
+                && HubKeyInterception.isControlResponder(firstResponder, excluding: readerView)
 
-            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command],
-               event.charactersIgnoringModifiers?.lowercased() == "f" {
-                parent.onFocusSearch()
-                return true
-            }
-
-            // Cmd+Delete → delete selected item
-            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command],
-               event.keyCode == 51 {
-                parent.onDeleteItem()
-                return true
-            }
-
-            // Cmd+1-9 → quick paste
-            let quickPasteKeyCodes: [UInt16: Int] = [18: 0, 19: 1, 20: 2, 21: 3, 23: 4, 22: 5, 26: 6, 28: 7, 25: 8]
-            if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == [.command],
-               let idx = quickPasteKeyCodes[event.keyCode] {
-                parent.onQuickPaste(idx)
-                return true
-            }
-
-            if let mode = HubWindowAccessor.confirmMode(
+            let context = HubKeyEventContext(
                 keyCode: event.keyCode,
-                modifierFlags: event.modifierFlags
-            ) {
-                if mode == .plainText {
-                    parent.onConfirmPlainTextSelection()
-                } else {
-                    parent.onConfirmSelection()
-                }
-                return true
-            }
+                modifierFlags: event.modifierFlags,
+                characters: event.characters,
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                isEditingText: isEditingText,
+                hasMarkedText: hasMarkedText,
+                isSearchFieldFocused: isSearchFieldFocused,
+                isCardFocused: isCardFocused,
+                isControlFocused: isControlFocused
+            )
 
-            if let text = printableSearchText(from: event) {
-                parent.onTypeSearch(text)
-                return true
-            }
-
-            switch event.keyCode {
-            case 49: // Space → Quick Look
-                parent.onQuickLook()
-                return true
-            case 51, 117:
-                parent.onDeleteSearchCharacter()
-                return true
-            case 123:
-                parent.onMoveCommand(.left)
-                return true
-            case 124:
-                parent.onMoveCommand(.right)
-                return true
-            case 125:
-                parent.onMoveCommand(.down)
-                return true
-            case 126:
-                parent.onMoveCommand(.up)
-                return true
-            case 53:
-                parent.onCancel()
-                return true
-            default:
+            switch HubKeyInterception.route(context) {
+            case .passToSystem:
                 return false
+            case .confirm(.sourceFormatting):
+                parent.onConfirmSelection()
+            case .confirm(.plainText):
+                parent.onConfirmPlainTextSelection()
+            case .cancel:
+                parent.onCancel()
+            case .focusSearch:
+                parent.onFocusSearch()
+            case let .quickPaste(idx):
+                parent.onQuickPaste(idx)
+            case .editItem:
+                parent.onEditItem()
+            case .openItem:
+                parent.onOpenItem()
+            case .undo:
+                parent.onUndo()
+            case .deleteItem:
+                parent.onDeleteItem()
+            case .quickLook:
+                parent.onQuickLook()
+            case .deleteSearchCharacter:
+                parent.onDeleteSearchCharacter()
+            case let .move(direction):
+                parent.onMoveCommand(direction)
+            case let .typeSearch(text):
+                parent.onTypeSearch(text)
+                // Place caret at end so AppKit's select-on-focus doesn't overwrite the typed character.
+                DispatchQueue.main.async { [weak window] in
+                    HubKeyInterception.moveTextCaretToEnd(in: window)
+                }
+            case .beginSearchComposition:
+                parent.onBeginSearchComposition()
+                DispatchQueue.main.async { [weak window] in
+                    guard let textView = window?.firstResponder as? NSTextView else { return }
+                    HubKeyInterception.moveTextCaretToEnd(in: window)
+                    textView.interpretKeyEvents([event])
+                }
             }
-        }
-
-        private func printableSearchText(from event: NSEvent) -> String? {
-            let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            guard modifiers.isEmpty || modifiers == [.shift] else { return nil }
-            guard let characters = event.characters, !characters.isEmpty else { return nil }
-            guard characters.rangeOfCharacter(from: .controlCharacters.union(.whitespacesAndNewlines)) == nil else {
-                return nil
-            }
-            return characters
+            return true
         }
     }
 
     final class HubWindowReaderView: NSView {
         var onResolveWindow: (NSWindow?) -> Void = { _ in }
         var onAttachWindow: (HubWindowReaderView, NSWindow?) -> Void = { _, _ in }
-        var onKeyDown: (NSEvent) -> Bool = { _ in false }
-        var onFlagsChanged: (NSEvent) -> Void = { _ in }
 
         override var acceptsFirstResponder: Bool { true }
-        override var canBecomeKeyView: Bool { true }
+        // Exclude from Tab key-view loop so Full Keyboard Access moves straight to visible controls and cards.
+        override var canBecomeKeyView: Bool { false }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             resolveWindow()
-        }
-
-        override func flagsChanged(with event: NSEvent) {
-            onFlagsChanged(event)
-            super.flagsChanged(with: event)
-        }
-
-        override func keyDown(with event: NSEvent) {
-            if onKeyDown(event) {
-                return
-            }
-            super.keyDown(with: event)
         }
 
         func resolveWindow() {

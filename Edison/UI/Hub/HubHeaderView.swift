@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// Top-of-hub controls: search pill, filter/type/layout pickers,
@@ -121,6 +122,11 @@ struct HubHeaderView: View {
     /// Return pastes (⇧Return as plain text), ↑/↓ move the selection and Esc clears or closes, as
     /// they do when the search field isn't focused. ←/→ and typing stay with the text.
     private func handleSearchFieldKey(_ press: KeyPress) -> KeyPress.Result {
+        guard HubKeyInterception.shouldInterceptSearchFieldKey(
+            hasMarkedText: HubKeyInterception.hasActiveMarkedText(in: NSApp.keyWindow)
+        ) else {
+            return .ignored
+        }
         let modifiers = press.modifiers.intersection([.command, .option, .control, .shift])
         switch press.key {
         case .return where modifiers.isEmpty:

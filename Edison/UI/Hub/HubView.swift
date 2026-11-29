@@ -20,6 +20,19 @@ enum HubLayoutMode: String, CaseIterable, Identifiable {
 
 enum HubFocusTarget: Hashable {
     case search
+    case card(UUID)
+
+    static func syncedSelection(for focus: HubFocusTarget?, currentSelection: UUID?) -> UUID? {
+        if case let .card(itemID) = focus {
+            return itemID
+        }
+        return currentSelection
+    }
+
+    static func syncedFocus(afterMovingSelectionTo nextID: UUID?, currentFocus: HubFocusTarget?) -> HubFocusTarget? {
+        guard case .card = currentFocus else { return currentFocus }
+        return nextID.map { .card($0) }
+    }
 }
 
 enum HubItemIcon {
@@ -122,6 +135,7 @@ struct HubView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
             HubWindowAccessor(
+                focusedField: focusedField,
                 onResolveWindow: { window in
                     guard let window else { return }
                     HubShelfWindowStyle.apply(to: window)
@@ -144,6 +158,9 @@ struct HubView: View {
                 },
                 onTypeSearch: { text in
                     appendToSearch(text)
+                },
+                onBeginSearchComposition: {
+                    focusedField = .search
                 },
                 onDeleteSearchCharacter: {
                     deleteSearchCharacter()
@@ -210,6 +227,12 @@ struct HubView: View {
             if !isShowing {
                 quickLookFileURL = nil
                 TemporaryFiles.purge(.quickLook)
+            }
+        }
+        .onChange(of: focusedField) { _, newValue in
+            let synced = HubFocusTarget.syncedSelection(for: newValue, currentSelection: selectedItemID)
+            if synced != selectedItemID {
+                selectedItemID = synced
             }
         }
         .onChange(of: selectedItemID) { _, _ in
@@ -321,6 +344,7 @@ struct HubView: View {
                     HubShelfView(
                         items: items,
                         selectedItem: selectedItem,
+                        focusedField: $focusedField,
                         sideLength: cardSide,
                         hubOpenSequence: hubOpenSequence,
                         showsQuickPasteBadges: showsQuickPasteBadges,
@@ -350,6 +374,7 @@ struct HubView: View {
                     HubListView(
                         items: items,
                         selectedItem: selectedItem,
+                        focusedField: $focusedField,
                         hubOpenSequence: hubOpenSequence,
                         showsQuickPasteBadges: showsQuickPasteBadges,
                         collections: appState.collections,
@@ -383,6 +408,7 @@ struct HubView: View {
                                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                                     HubShelfCardView(
                                         item: item,
+                                        focusedField: $focusedField,
                                         sideLength: cardSide,
                                         collections: appState.collections,
                                         isSelected: item.id == selectedItem?.id,
@@ -433,6 +459,7 @@ struct HubView: View {
     private func syncSelection() {
         guard !items.isEmpty else {
             selectedItemID = nil
+            focusedField = HubFocusTarget.syncedFocus(afterMovingSelectionTo: nil, currentFocus: focusedField)
             return
         }
 
@@ -442,6 +469,7 @@ struct HubView: View {
         }
 
         selectedItemID = items.first?.id
+        focusedField = HubFocusTarget.syncedFocus(afterMovingSelectionTo: selectedItemID, currentFocus: focusedField)
     }
 
     private func resetSelectionToLatest() {
@@ -489,7 +517,9 @@ struct HubView: View {
 
         let nextIndex = max(0, min(items.count - 1, currentIndex + step))
         guard nextIndex != currentIndex else { return }
-        selectedItemID = items[nextIndex].id
+        let nextID = items[nextIndex].id
+        selectedItemID = nextID
+        focusedField = HubFocusTarget.syncedFocus(afterMovingSelectionTo: nextID, currentFocus: focusedField)
     }
 
     /// Esc clears the search first, then closes.
@@ -557,6 +587,9 @@ struct HubView: View {
     private func appendToSearch(_ text: String) {
         guard !text.isEmpty else { return }
         appState.activeQuery.append(text)
+        if focusedField != .search {
+            focusedField = .search
+        }
     }
 
     private func deleteSearchCharacter() {

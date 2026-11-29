@@ -65,7 +65,7 @@ final class CaptureEngine {
         CGRequestScreenCaptureAccess()
     }
 
-    private func interactiveCapture(initialMode: SelectionMode, settings: AppSettings) async -> CaptureResult {
+    private func interactiveCapture(initialMode: CaptureSelectionMode, settings: AppSettings) async -> CaptureResult {
         let selection = await withCheckedContinuation { continuation in
             let session = RegionSelectionSession(showMeasurements: settings.capture.showMagnifierAndDimensions)
             selectionSession = session
@@ -290,9 +290,250 @@ private func flippedGlobalRect(_ rect: CGRect) -> CGRect {
     return CGRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
 }
 
-private enum SelectionMode {
+enum CaptureSelectionMode: Equatable {
     case area
     case window
+}
+
+struct CaptureMagnifierSample: Equatable {
+    let pixelCropRect: CGRect
+    let destinationRect: CGRect
+}
+
+enum CaptureMagnifierMath {
+    static let samplePointSize: CGFloat = 16
+    static let canvasSize = CGSize(width: 128, height: 128)
+    static let footerHeight: CGFloat = 28
+    static let padding: CGFloat = 4
+    static let loupeSize = CGSize(
+        width: canvasSize.width + padding * 2,
+        height: canvasSize.height + footerHeight + padding * 2
+    )
+    static let cursorOffset: CGFloat = 20
+    static let edgeInset: CGFloat = 12
+
+    static func shouldShow(
+        showMagnifierAndDimensions: Bool,
+        mode: CaptureSelectionMode,
+        isPointerInDisplay: Bool
+    ) -> Bool {
+        showMagnifierAndDimensions && mode == .area && isPointerInDisplay
+    }
+
+    static func sample(
+        cursorLocalPoint: CGPoint,
+        displaySize: CGSize,
+        imageSize: CGSize,
+        canvasBounds: CGRect = CGRect(origin: .zero, size: canvasSize),
+        samplePointSize: CGFloat = samplePointSize
+    ) -> CaptureMagnifierSample? {
+        guard displaySize.width > 0, displaySize.height > 0,
+              imageSize.width > 0, imageSize.height > 0,
+              samplePointSize > 0 else {
+            return nil
+        }
+
+        let scaleX = imageSize.width / displaySize.width
+        let scaleY = imageSize.height / displaySize.height
+        let clampedX = min(max(cursorLocalPoint.x, 0), displaySize.width)
+        let clampedY = min(max(cursorLocalPoint.y, 0), displaySize.height)
+
+        // CGImage uses top-left origin while AppKit view coordinates use bottom-left.
+        let pixelX = clampedX * scaleX
+        let pixelY = (displaySize.height - clampedY) * scaleY
+        let cropWidth = max(1, (samplePointSize * scaleX).rounded())
+        let cropHeight = max(1, (samplePointSize * scaleY).rounded())
+
+        let rawRect = CGRect(
+            x: (pixelX - cropWidth / 2).rounded(),
+            y: (pixelY - cropHeight / 2).rounded(),
+            width: cropWidth,
+            height: cropHeight
+        )
+        let clampedRect = rawRect.intersection(CGRect(origin: .zero, size: imageSize))
+        guard !clampedRect.isNull, clampedRect.width > 0, clampedRect.height > 0 else {
+            return nil
+        }
+
+        let xFraction = (clampedRect.minX - rawRect.minX) / rawRect.width
+        let topFraction = (clampedRect.minY - rawRect.minY) / rawRect.height
+        let widthFraction = clampedRect.width / rawRect.width
+        let heightFraction = clampedRect.height / rawRect.height
+        let bottomFraction = 1 - topFraction - heightFraction
+
+        let destinationRect = CGRect(
+            x: canvasBounds.minX + xFraction * canvasBounds.width,
+            y: canvasBounds.minY + bottomFraction * canvasBounds.height,
+            width: widthFraction * canvasBounds.width,
+            height: heightFraction * canvasBounds.height
+        )
+        return CaptureMagnifierSample(pixelCropRect: clampedRect, destinationRect: destinationRect)
+    }
+
+    static func loupeFrame(
+        for cursorPoint: CGPoint,
+        in displayBounds: CGRect,
+        loupeSize: CGSize = loupeSize,
+        cursorOffset: CGFloat = cursorOffset,
+        edgeInset: CGFloat = edgeInset
+    ) -> CGRect {
+        let minX = displayBounds.minX + edgeInset
+        let maxX = max(minX, displayBounds.maxX - edgeInset - loupeSize.width)
+        var originX = cursorPoint.x + cursorOffset
+        if originX + loupeSize.width > displayBounds.maxX - edgeInset {
+            originX = cursorPoint.x - cursorOffset - loupeSize.width
+        }
+        originX = min(max(originX, minX), maxX)
+
+        let minY = displayBounds.minY + edgeInset
+        let maxY = max(minY, displayBounds.maxY - edgeInset - loupeSize.height)
+        var originY = cursorPoint.y - cursorOffset - loupeSize.height
+        if originY < minY {
+            originY = cursorPoint.y + cursorOffset
+        }
+        originY = min(max(originY, minY), maxY)
+
+        return CGRect(origin: CGPoint(x: originX, y: originY), size: loupeSize)
+    }
+
+    static func readoutText(
+        cursorLocalPoint: CGPoint,
+        displaySize: CGSize,
+        selectionSize: CGSize?
+    ) -> String {
+        if let selectionSize, selectionSize.width > 0, selectionSize.height > 0 {
+            return "\(Int(selectionSize.width.rounded())) × \(Int(selectionSize.height.rounded()))"
+        }
+        let x = Int(min(max(cursorLocalPoint.x, 0), displaySize.width).rounded())
+        let y = Int(min(max(displaySize.height - cursorLocalPoint.y, 0), displaySize.height).rounded())
+        return "\(x), \(y)"
+    }
+}
+
+@MainActor
+final class CaptureMagnifierView: NSView {
+    static let canvasRect = CGRect(
+        x: CaptureMagnifierMath.padding,
+        y: CaptureMagnifierMath.padding + CaptureMagnifierMath.footerHeight,
+        width: CaptureMagnifierMath.canvasSize.width,
+        height: CaptureMagnifierMath.canvasSize.height
+    )
+
+    private(set) var croppedImage: CGImage?
+    private(set) var destinationRect: CGRect = .zero
+    private(set) var readoutText = ""
+    private(set) var pixelScale: CGFloat = 1
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.shadowColor = NSColor.black.cgColor
+        layer?.shadowOpacity = 0.45
+        layer?.shadowRadius = 10
+        layer?.shadowOffset = CGSize(width: 0, height: -4)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func update(
+        croppedImage: CGImage?,
+        destinationRect: CGRect,
+        readoutText: String,
+        pixelScale: CGFloat
+    ) {
+        self.croppedImage = croppedImage
+        self.destinationRect = destinationRect
+        self.readoutText = readoutText
+        self.pixelScale = max(1, pixelScale)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+
+        let containerPath = NSBezierPath(roundedRect: bounds, xRadius: 12, yRadius: 12)
+        NSColor.black.withAlphaComponent(0.84).setFill()
+        containerPath.fill()
+
+        let canvasRect = Self.canvasRect
+        let canvasPath = NSBezierPath(roundedRect: canvasRect, xRadius: 8, yRadius: 8)
+
+        NSGraphicsContext.saveGraphicsState()
+        canvasPath.addClip()
+
+        NSColor.black.withAlphaComponent(0.94).setFill()
+        canvasRect.fill()
+
+        if let croppedImage, let cgContext = NSGraphicsContext.current?.cgContext {
+            cgContext.interpolationQuality = .none
+            cgContext.draw(croppedImage, in: destinationRect)
+        }
+
+        drawReticle(in: canvasRect)
+        NSGraphicsContext.restoreGraphicsState()
+
+        NSColor.white.withAlphaComponent(0.16).setStroke()
+        canvasPath.lineWidth = 1
+        canvasPath.stroke()
+
+        drawReadout()
+
+        NSColor.white.withAlphaComponent(0.24).setStroke()
+        containerPath.lineWidth = 1
+        containerPath.stroke()
+    }
+
+    private func drawReticle(in canvasRect: CGRect) {
+        let midX = canvasRect.midX
+        let midY = canvasRect.midY
+
+        let lines = NSBezierPath()
+        lines.move(to: CGPoint(x: canvasRect.minX, y: midY))
+        lines.line(to: CGPoint(x: canvasRect.maxX, y: midY))
+        lines.move(to: CGPoint(x: midX, y: canvasRect.minY))
+        lines.line(to: CGPoint(x: midX, y: canvasRect.maxY))
+        NSColor.white.withAlphaComponent(0.32).setStroke()
+        lines.lineWidth = 1
+        lines.stroke()
+
+        let pixelBoxSide = max(4, canvasRect.width / (CaptureMagnifierMath.samplePointSize * pixelScale))
+        let centerRect = CGRect(
+            x: midX - pixelBoxSide / 2,
+            y: midY - pixelBoxSide / 2,
+            width: pixelBoxSide,
+            height: pixelBoxSide
+        )
+        NSColor.black.withAlphaComponent(0.75).setStroke()
+        let outerBox = NSBezierPath(rect: centerRect.insetBy(dx: -1, dy: -1))
+        outerBox.lineWidth = 1
+        outerBox.stroke()
+
+        NSColor.white.withAlphaComponent(0.95).setStroke()
+        let innerBox = NSBezierPath(rect: centerRect)
+        innerBox.lineWidth = 1
+        innerBox.stroke()
+    }
+
+    private func drawReadout() {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+            .foregroundColor: NSColor.white.withAlphaComponent(0.95),
+            .paragraphStyle: paragraph
+        ]
+        let text = NSAttributedString(string: readoutText, attributes: attributes)
+        let textSize = text.size()
+        let footerRect = CGRect(
+            x: CaptureMagnifierMath.padding,
+            y: CaptureMagnifierMath.padding + (CaptureMagnifierMath.footerHeight - textSize.height) / 2,
+            width: CaptureMagnifierMath.canvasSize.width,
+            height: textSize.height
+        )
+        text.draw(in: footerRect)
+    }
 }
 
 private enum SelectionResult {
@@ -311,7 +552,7 @@ private final class RegionSelectionSession: NSObject {
 
     private var dragStartPoint: CGPoint?
     private var currentPoint: CGPoint?
-    private var mode: SelectionMode = .area
+    private var mode: CaptureSelectionMode = .area
     private var completion: ((SelectionResult) -> Void)?
     /// The frame each display's overlay froze on at `begin()`, so a finished area selection can be
     /// cropped from exactly what was shown throughout the drag instead of a fresh capture taken
@@ -322,7 +563,7 @@ private final class RegionSelectionSession: NSObject {
         self.showMeasurements = showMeasurements
     }
 
-    func begin(initialMode: SelectionMode, completion: @escaping (SelectionResult) -> Void) {
+    func begin(initialMode: CaptureSelectionMode, completion: @escaping (SelectionResult) -> Void) {
         self.mode = initialMode
         self.completion = completion
 
@@ -367,6 +608,7 @@ private final class RegionSelectionSession: NSObject {
             let overlay = SelectionOverlayView(frame: window.contentView?.bounds ?? .zero)
             overlay.autoresizingMask = [.width, .height]
             overlay.snapshot = frozen.map { NSImage(cgImage: $0.image, size: screen.frame.size) }
+            overlay.frozenCGImage = frozen?.image
             overlay.showMeasurements = showMeasurements
             overlay.mode = mode
             window.contentView = overlay
@@ -423,12 +665,15 @@ private final class RegionSelectionSession: NSObject {
             dragStartPoint = location
             currentPoint = location
             updateSelectionRect()
+            updatePointerLocation(location, preferDisplayContaining: location)
             return nil
 
         case .leftMouseDragged:
             guard mode == .area else { return nil }
-            currentPoint = clampedToStartingDisplay(NSEvent.mouseLocation)
+            let clamped = clampedToStartingDisplay(NSEvent.mouseLocation)
+            currentPoint = clamped
             updateSelectionRect()
+            updatePointerLocation(clamped, preferDisplayContaining: dragStartPoint)
             return nil
 
         case .leftMouseUp:
@@ -510,8 +755,19 @@ private final class RegionSelectionSession: NSObject {
             $0.highlightedDisplayRect = displayRect
             $0.mode = mode
         }
+        updatePointerLocation(mouseLocation)
         // Set on every move: macOS resets the cursor as it crosses windows and displays.
         (mode == .area ? NSCursor.crosshair : NSCursor.arrow).set()
+    }
+
+    private func updatePointerLocation(_ point: CGPoint, preferDisplayContaining anchor: CGPoint? = nil) {
+        let matchPoint = anchor ?? point
+        let activeOverlay = overlays.first { overlay in
+            overlay.window?.frame.contains(matchPoint) == true
+        }
+        for overlay in overlays {
+            overlay.pointerGlobalPoint = (overlay === activeOverlay) ? point : nil
+        }
     }
 
     private func currentWindowSelection() -> SelectionResult? {
@@ -593,16 +849,102 @@ private struct WindowSelectionInfo {
 
 private final class SelectionOverlayView: NSView {
     var snapshot: NSImage? { didSet { needsDisplay = true } }
+    var frozenCGImage: CGImage? { didSet { updateMagnifier() } }
     // Every move posts new values to every display's overlay (see updateHoverState), so without
     // an equality guard each one re-blits its full-screen snapshot and redraws its dim/chrome on
     // every mouse pixel moved — including displays the pointer isn't even on.
-    var selectionRect: CGRect? { didSet { if oldValue != selectionRect { needsDisplay = true } } }
+    var selectionRect: CGRect? {
+        didSet {
+            if oldValue != selectionRect {
+                needsDisplay = true
+                updateMagnifier()
+            }
+        }
+    }
     var highlightedWindowRect: CGRect? { didSet { if oldValue != highlightedWindowRect { needsDisplay = true } } }
     var highlightedDisplayRect: CGRect? { didSet { if oldValue != highlightedDisplayRect { needsDisplay = true } } }
-    var showMeasurements = true { didSet { if oldValue != showMeasurements { needsDisplay = true } } }
-    var mode: SelectionMode = .area { didSet { if oldValue != mode { needsDisplay = true } } }
+    var showMeasurements = true {
+        didSet {
+            if oldValue != showMeasurements {
+                needsDisplay = true
+                updateMagnifier()
+            }
+        }
+    }
+    var mode: CaptureSelectionMode = .area {
+        didSet {
+            if oldValue != mode {
+                needsDisplay = true
+                updateMagnifier()
+            }
+        }
+    }
+    var pointerGlobalPoint: CGPoint? {
+        didSet {
+            if oldValue != pointerGlobalPoint {
+                updateMagnifier()
+            }
+        }
+    }
+
+    private let magnifierView = CaptureMagnifierView(frame: CGRect(origin: .zero, size: CaptureMagnifierMath.loupeSize))
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        magnifierView.isHidden = true
+        addSubview(magnifierView)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
 
     override var acceptsFirstResponder: Bool { true }
+
+    private func updateMagnifier() {
+        let shouldShow = CaptureMagnifierMath.shouldShow(
+            showMagnifierAndDimensions: showMeasurements,
+            mode: mode,
+            isPointerInDisplay: pointerGlobalPoint != nil
+        )
+        guard shouldShow,
+              let pointerGlobalPoint,
+              let frozenCGImage,
+              bounds.width > 0,
+              bounds.height > 0 else {
+            magnifierView.isHidden = true
+            return
+        }
+
+        let windowPoint = window?.convertPoint(fromScreen: pointerGlobalPoint) ?? pointerGlobalPoint
+        let localPoint = convert(windowPoint, from: nil)
+        let imageSize = CGSize(width: frozenCGImage.width, height: frozenCGImage.height)
+        guard let sample = CaptureMagnifierMath.sample(
+            cursorLocalPoint: localPoint,
+            displaySize: bounds.size,
+            imageSize: imageSize,
+            canvasBounds: CaptureMagnifierView.canvasRect
+        ) else {
+            magnifierView.isHidden = true
+            return
+        }
+
+        let cropped = frozenCGImage.cropping(to: sample.pixelCropRect)
+        let readout = CaptureMagnifierMath.readoutText(
+            cursorLocalPoint: localPoint,
+            displaySize: bounds.size,
+            selectionSize: selectionRect?.size
+        )
+        let pixelScale = imageSize.width / max(bounds.width, 1)
+        magnifierView.update(
+            croppedImage: cropped,
+            destinationRect: sample.destinationRect,
+            readoutText: readout,
+            pixelScale: pixelScale
+        )
+        magnifierView.frame = CaptureMagnifierMath.loupeFrame(for: localPoint, in: bounds)
+        magnifierView.isHidden = false
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)

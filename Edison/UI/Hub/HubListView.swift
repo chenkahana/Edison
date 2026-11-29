@@ -7,6 +7,7 @@ import SwiftUI
 struct HubListView: View {
     let items: [ClipboardItem]
     let selectedItem: ClipboardItem?
+    @FocusState.Binding var focusedField: HubFocusTarget?
     let hubOpenSequence: Int
     let showsQuickPasteBadges: Bool
     let collections: [ItemCollection]
@@ -31,6 +32,7 @@ struct HubListView: View {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         HubListRowView(
                             item: item,
+                            focusedField: $focusedField,
                             collections: collections,
                             isSelected: item.id == selectedItem?.id,
                             quickPasteNumber: showsQuickPasteBadges && index < 9 ? index + 1 : nil,
@@ -77,6 +79,7 @@ struct HubListView: View {
 
 struct HubListRowView: View {
     let item: ClipboardItem
+    @FocusState.Binding var focusedField: HubFocusTarget?
     let collections: [ItemCollection]
     let isSelected: Bool
     var quickPasteNumber: Int?
@@ -147,6 +150,8 @@ struct HubListRowView: View {
         )
         .clipShape(rowShape)
         .contentShape(rowShape)
+        .focusable()
+        .focused($focusedField, equals: .card(item.id))
         // Two separate onTapGesture modifiers left this to SwiftUI's gesture-conflict resolution,
         // which favoured the single tap; exclusively(before:) tries the double tap first instead.
         .gesture(
