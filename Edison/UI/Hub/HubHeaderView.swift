@@ -1,28 +1,32 @@
+import AppKit
 import SwiftUI
 
-/// Top-of-hub controls: search pill, filter/type/layout pickers,
-/// collection menu, and new-collection composer.
 struct HubHeaderView: View {
     @EnvironmentObject private var appState: AppState
     @Binding var filter: HubFilter
     @Binding var layoutMode: HubLayoutMode
-    @Binding var newCollectionName: String
+    @Binding var showNewCollectionAlert: Bool
     @FocusState.Binding var focusedField: HubFocusTarget?
-    /// The count after both the search/type/app/collection filters and the Hub's own All/Favorites
-    /// toggle — shown next to the search field so a query's result count doesn't need counting cards.
     let resultCount: Int
-    /// The Hub's keyboard actions, for while the search field has focus: its field editor gets the
-    /// keys then, not the Hub's key handler, so Return, ↑/↓ and Esc did nothing there.
     let onConfirm: (ClipboardWriteMode) -> Void
     let onMove: (MoveCommandDirection) -> Void
     let onCancel: () -> Void
+    @State private var newCollectionName = ""
     @State private var collectionPendingDeletion: ItemCollection?
+    @State private var targetedCollectionID: UUID?
+
+    private var visibleCollections: [ItemCollection] {
+        HubCollectionBarLayout.visibleCollections(
+            from: appState.collections,
+            selectedID: appState.selectedCollectionID
+        )
+    }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(alignment: .center, spacing: HubTheme.Space.x3) {
                 searchPill
-                    .frame(minWidth: 240, idealWidth: 320, maxWidth: 360)
+                    .frame(minWidth: 220, idealWidth: 300, maxWidth: 360)
                     .layoutPriority(1)
 
                 pausedPill
@@ -44,6 +48,19 @@ struct HubHeaderView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .alert("New Collection", isPresented: $showNewCollectionAlert) {
+            TextField("Collection name", text: $newCollectionName)
+            Button("Create") {
+                appState.createCollection(named: newCollectionName)
+                newCollectionName = ""
+            }
+            .disabled(newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button("Cancel", role: .cancel) {
+                newCollectionName = ""
+            }
+        } message: {
+            Text("Organize clipboard items into a named collection.")
+        }
         .alert(
             "Delete “\(collectionPendingDeletion?.name ?? "")”?",
             isPresented: Binding(
@@ -76,10 +93,10 @@ struct HubHeaderView: View {
     private var collectionControls: some View {
         HStack(alignment: .center, spacing: HubTheme.Space.x2) {
             topicMenu
-            collectionMenu
-                .frame(width: 134)
-            newCollectionComposer
-                .frame(width: 198)
+            ForEach(visibleCollections) { collection in
+                collectionPill(for: collection)
+            }
+            collectionsOverflowMenu
         }
         .fixedSize(horizontal: true, vertical: false)
     }
@@ -220,57 +237,153 @@ struct HubHeaderView: View {
         }
     }
 
-    private var newCollectionComposer: some View {
-        HStack(spacing: HubTheme.Space.x2) {
-            TextField("New collection", text: $newCollectionName)
-                .textFieldStyle(.plain)
-            Button("Create") {
-                appState.createCollection(named: newCollectionName)
-                newCollectionName = ""
+    private func collectionPill(for collection: ItemCollection) -> some View {
+        let isSelected = appState.selectedCollectionID == collection.id
+        let isTargeted = targetedCollectionID == collection.id
+        let shape = Capsule(style: .continuous)
+
+        return Button {
+            appState.selectedCollectionID = isSelected ? nil : collection.id
+        } label: {
+            HStack(spacing: HubTheme.Space.x1) {
+                Text(collection.name)
+                    .font(HubTheme.TypeRamp.size12Semibold)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if !collection.itemIDs.isEmpty {
+                    Text("\(collection.itemIDs.count)")
+                        .font(HubTheme.TypeRamp.size11MediumMonoDigit)
+                        .foregroundStyle(isSelected || isTargeted ? HubTheme.accentBrand : HubTheme.textSecondary)
+                }
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(HubTheme.accentBrand)
-            .disabled(newCollectionName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .foregroundStyle(isSelected || isTargeted ? HubTheme.accentBrand : HubTheme.textPrimary)
+            .padding(.horizontal, HubTheme.Space.x3)
+            .frame(height: HubTheme.searchPillHeight)
+            .frame(maxWidth: 132)
+            .background(
+                shape.fill(
+                    isTargeted
+                        ? HubTheme.accentBrand.opacity(0.24)
+                        : (isSelected ? HubTheme.accentBrand.opacity(0.16) : HubTheme.cardFillMuted)
+                )
+            )
+            .overlay(
+                shape.strokeBorder(
+                    isTargeted
+                        ? HubTheme.accentBrand
+                        : (isSelected ? HubTheme.accentBrand.opacity(0.55) : Color.clear),
+                    lineWidth: isTargeted ? 2 : 1
+                )
+            )
+            .scaleEffect(isTargeted && !HubTheme.Anim.reduceMotion ? 1.04 : 1.0)
+            .animation(HubTheme.Anim.motion(HubTheme.Anim.fastSpring), value: isTargeted)
         }
-        .padding(.horizontal, HubTheme.Space.x3)
-        .frame(height: HubTheme.searchPillHeight)
-        .background(
-            Capsule(style: .continuous)
-                .fill(HubTheme.cardFillMuted)
+        .buttonStyle(.plain)
+        .onDrop(
+            of: [ClipboardItemDrag.contentType],
+            isTargeted: Binding(
+                get: { targetedCollectionID == collection.id },
+                set: { targeted in
+                    if targeted {
+                        if targetedCollectionID != collection.id {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+                        }
+                        targetedCollectionID = collection.id
+                    } else if targetedCollectionID == collection.id {
+                        targetedCollectionID = nil
+                    }
+                }
+            ),
+            perform: { providers in
+                handleDrop(providers, into: collection.id)
+            }
         )
+        .contextMenu {
+            Button("Delete Collection…", role: .destructive) {
+                collectionPendingDeletion = collection
+            }
+        }
+        .help("Filter by \(collection.name) or drop an item here to add it")
+        .accessibilityLabel(collection.name)
+        .accessibilityValue(collection.itemIDs.count == 1 ? "1 item" : "\(collection.itemIDs.count) items")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
-    private var collectionMenu: some View {
-        HStack(spacing: HubTheme.Space.x2) {
-            Image(systemName: "square.stack.3d.up")
-                .foregroundStyle(HubTheme.accentBrand)
-            Picker("Collection", selection: $appState.selectedCollectionID) {
-                Text("All Items").tag(Optional<UUID>.none)
-                ForEach(appState.collections) { collection in
-                    Text(collection.name).tag(Optional(collection.id))
-                }
-            }
-            .pickerStyle(.menu)
-            .labelsHidden()
-
-            if let selectedCollectionID = appState.selectedCollectionID,
-               let selected = appState.collections.first(where: { $0.id == selectedCollectionID }) {
-                Button(role: .destructive) {
-                    collectionPendingDeletion = selected
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .help("Delete Collection…")
-                .accessibilityLabel("Delete Collection")
+    private func handleDrop(_ providers: [NSItemProvider], into collectionID: UUID) -> Bool {
+        let appState = self.appState
+        return ClipboardItemDrag.loadItemID(from: providers) { itemID in
+            guard let itemID else { return }
+            Task { @MainActor in
+                appState.addItem(itemID, toCollection: collectionID)
             }
         }
-        .padding(.horizontal, HubTheme.Space.x3)
-        .frame(height: HubTheme.searchPillHeight)
-        .background(
-            Capsule(style: .continuous)
-                .fill(HubTheme.cardFillMuted)
-        )
+    }
+
+    private var collectionsOverflowMenu: some View {
+        let selectedCollection = appState.selectedCollectionID.flatMap { selectedID in
+            appState.collections.first(where: { $0.id == selectedID })
+        }
+
+        return Menu {
+            if !appState.collections.isEmpty {
+                Button {
+                    appState.selectedCollectionID = nil
+                } label: {
+                    if appState.selectedCollectionID == nil {
+                        Label("All Items", systemImage: "checkmark")
+                    } else {
+                        Text("All Items")
+                    }
+                }
+
+                Divider()
+
+                ForEach(appState.collections) { collection in
+                    Button {
+                        appState.selectedCollectionID = collection.id
+                    } label: {
+                        if appState.selectedCollectionID == collection.id {
+                            Label(collection.name, systemImage: "checkmark")
+                        } else {
+                            Text(collection.name)
+                        }
+                    }
+                }
+
+                Divider()
+            }
+
+            Button {
+                newCollectionName = ""
+                showNewCollectionAlert = true
+            } label: {
+                Label("New Collection…", systemImage: "plus")
+            }
+            .keyboardShortcut("n", modifiers: [.command, .shift])
+
+            if let selectedCollection {
+                Divider()
+                Button(role: .destructive) {
+                    collectionPendingDeletion = selectedCollection
+                } label: {
+                    Label("Delete “\(selectedCollection.name)”…", systemImage: "trash")
+                }
+            }
+        } label: {
+            Image(systemName: appState.collections.isEmpty ? "plus" : "square.stack.3d.up")
+                .font(HubTheme.TypeRamp.size12Semibold)
+                .foregroundStyle(HubTheme.accentBrand)
+                .frame(width: HubTheme.searchPillHeight, height: HubTheme.searchPillHeight)
+                .background(
+                    Circle()
+                        .fill(HubTheme.cardFillMuted)
+                )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Collections")
+        .accessibilityLabel("Collections")
     }
 
     private func layoutSymbol(for mode: HubLayoutMode) -> String {

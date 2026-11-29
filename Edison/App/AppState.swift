@@ -119,7 +119,7 @@ final class AppState: ObservableObject {
 
     /// On-device labels and topics for history items; Settings › Intelligence observes it.
     let intelligence = IntelligenceCoordinator()
-    private let historyStore = HistoryStore()
+    private let historyStore: HistoryStore
     private let clipboardMonitor = ClipboardMonitor()
     private let launchAtLoginController = LaunchAtLoginController()
     private let searchEngine = HistorySearchEngine()
@@ -153,6 +153,7 @@ final class AppState: ObservableObject {
 
     init(
         enableRuntimeServices: Bool = true,
+        historyStore: HistoryStore = HistoryStore(),
         frontmostApplicationProvider: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication },
         pasteBackCoordinatorOverride: PasteBackCoordinator? = nil,
         initialLastActiveApp: NSRunningApplication? = nil,
@@ -162,6 +163,7 @@ final class AppState: ObservableObject {
         screenRecordingSettingsOpener: (() -> Void)? = nil
     ) {
         self.enableRuntimeServices = enableRuntimeServices
+        self.historyStore = historyStore
         self.frontmostApplicationProvider = frontmostApplicationProvider
         self.pasteBackCoordinatorOverride = pasteBackCoordinatorOverride
         self.lastActiveApp = initialLastActiveApp
@@ -510,6 +512,24 @@ final class AppState: ObservableObject {
         } else {
             addItem(itemID, toCollection: collectionID)
         }
+    }
+
+    @discardableResult
+    func toggleItem(_ itemID: UUID, inCollectionAt index: Int) -> Bool {
+        guard collections.indices.contains(index) else { return false }
+        toggleItem(itemID, inCollection: collections[index].id)
+        return true
+    }
+
+    func cycleSelectedCollection(delta: Int) {
+        guard !collections.isEmpty, delta != 0 else {
+            if collections.isEmpty { selectedCollectionID = nil }
+            return
+        }
+        let slots: [UUID?] = [nil] + collections.map(\.id)
+        let currentIndex = slots.firstIndex(of: selectedCollectionID) ?? 0
+        let nextIndex = ((currentIndex + delta) % slots.count + slots.count) % slots.count
+        selectedCollectionID = slots[nextIndex]
     }
 
     func collectionContains(_ itemID: UUID, collectionID: UUID) -> Bool {
