@@ -7,6 +7,7 @@ import SwiftUI
 struct HubShelfView: View {
     let items: [ClipboardItem]
     let selectedItem: ClipboardItem?
+    @FocusState.Binding var focusedField: HubFocusTarget?
     let sideLength: CGFloat
     let hubOpenSequence: Int
     let showsQuickPasteBadges: Bool
@@ -33,6 +34,7 @@ struct HubShelfView: View {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         HubShelfCardView(
                             item: item,
+                            focusedField: $focusedField,
                             sideLength: sideLength,
                             collections: collections,
                             isSelected: item.id == selectedItem?.id,
@@ -80,6 +82,7 @@ struct HubShelfView: View {
 
 struct HubShelfCardView: View {
     let item: ClipboardItem
+    @FocusState.Binding var focusedField: HubFocusTarget?
     let sideLength: CGFloat
     let collections: [ItemCollection]
     let isSelected: Bool
@@ -156,6 +159,8 @@ struct HubShelfCardView: View {
         .shadow(color: HubTheme.cardShadowKey(colorScheme: colorScheme), radius: 28, x: 0, y: 10)
         .animation(HubTheme.Anim.motion(HubTheme.Anim.fastSpring), value: quickPasteNumber)
         .contentShape(cardShape)
+        .focusable()
+        .focused($focusedField, equals: .card(item.id))
         .onHover { isHovered = $0 }
         .onDrag(makeDragItemProvider)
         // Two separate onTapGesture modifiers left this to SwiftUI's gesture-conflict resolution,

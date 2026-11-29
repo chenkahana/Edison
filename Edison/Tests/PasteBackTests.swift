@@ -378,6 +378,178 @@ struct PasteBackTests {
         #expect(!pasteDispatched, "No paste should be dispatched when targetApp is nil")
         #expect(completionFired, "Completion must fire to clear in-flight state")
     }
+
+    // MARK: - P23 & P53: Hub key interception, IME composition, and Full Keyboard Access
+
+    @Test("Active IME marked text prevents Hub key interception for Space, Return, Escape, and arrows")
+    func hubKeyInterceptionPreservesActiveIMEComposition() {
+        #expect(!HubKeyInterception.shouldInterceptSearchFieldKey(hasMarkedText: true))
+        #expect(HubKeyInterception.shouldInterceptSearchFieldKey(hasMarkedText: false))
+
+        let keys: [(UInt16, NSEvent.ModifierFlags, String?)] = [
+            (49, [], " "),
+            (36, [], "\r"),
+            (36, [.shift], "\r"),
+            (53, [], "\u{1B}"),
+            (125, [.function], nil),
+            (126, [.function], nil),
+            (51, [], "\u{7F}"),
+            (0, [], "a")
+        ]
+        for (keyCode, modifiers, chars) in keys {
+            let context = HubKeyEventContext(
+                keyCode: keyCode,
+                modifierFlags: modifiers,
+                characters: chars,
+                charactersIgnoringModifiers: chars,
+                isEditingText: true,
+                hasMarkedText: true,
+                isSearchFieldFocused: true
+            )
+            #expect(HubKeyInterception.route(context) == .passToSystem)
+        }
+    }
+
+    @Test("Editing search field passes Space, Option-composed characters, dead keys, and text shortcuts to system")
+    func hubKeyInterceptionPassesTextFieldInputThrough() {
+        let passThroughContexts = [
+            HubKeyEventContext(keyCode: 49, characters: " ", charactersIgnoringModifiers: " ", isEditingText: true, isSearchFieldFocused: true),
+            HubKeyEventContext(keyCode: 0, modifierFlags: [.option], characters: "å", charactersIgnoringModifiers: "a", isEditingText: true, isSearchFieldFocused: true),
+            HubKeyEventContext(keyCode: 14, modifierFlags: [.option], characters: "", charactersIgnoringModifiers: "e", isEditingText: true, isSearchFieldFocused: true),
+            HubKeyEventContext(keyCode: 51, characters: "\u{7F}", charactersIgnoringModifiers: "\u{7F}", isEditingText: true, isSearchFieldFocused: true),
+            HubKeyEventContext(keyCode: 6, modifierFlags: [.command], characters: "z", charactersIgnoringModifiers: "z", isEditingText: true, isSearchFieldFocused: true),
+            HubKeyEventContext(keyCode: 51, modifierFlags: [.command], characters: "\u{7F}", charactersIgnoringModifiers: "\u{7F}", isEditingText: true, isSearchFieldFocused: true)
+        ]
+        for context in passThroughContexts {
+            #expect(HubKeyInterception.route(context) == .passToSystem)
+        }
+
+        let quickPaste = HubKeyEventContext(
+            keyCode: 18,
+            modifierFlags: [.command],
+            characters: "1",
+            charactersIgnoringModifiers: "1",
+            isEditingText: true,
+            isSearchFieldFocused: true
+        )
+        #expect(HubKeyInterception.route(quickPaste) == .quickPaste(0))
+    }
+
+    @Test("Type-to-search supports Option-composed characters, dead keys, CapsLock, and pending search Space")
+    func hubKeyInterceptionSupportsOptionAndDeadKeysInTypeToSearch() {
+        let optionChar = HubKeyEventContext(
+            keyCode: 0,
+            modifierFlags: [.option],
+            characters: "å",
+            charactersIgnoringModifiers: "a"
+        )
+        #expect(HubKeyInterception.route(optionChar) == .typeSearch("å"))
+
+        let deadKey = HubKeyEventContext(
+            keyCode: 14,
+            modifierFlags: [.option],
+            characters: "",
+            charactersIgnoringModifiers: "e"
+        )
+        #expect(HubKeyInterception.route(deadKey) == .beginSearchComposition)
+
+        let capsLockChar = HubKeyEventContext(
+            keyCode: 0,
+            modifierFlags: [.capsLock],
+            characters: "A",
+            charactersIgnoringModifiers: "a"
+        )
+        #expect(HubKeyInterception.route(capsLockChar) == .typeSearch("A"))
+
+        let browseSpace = HubKeyEventContext(keyCode: 49, characters: " ", charactersIgnoringModifiers: " ")
+        #expect(HubKeyInterception.route(browseSpace) == .quickLook)
+
+        let pendingSearchSpace = HubKeyEventContext(
+            keyCode: 49,
+            characters: " ",
+            charactersIgnoringModifiers: " ",
+            isSearchFieldFocused: true
+        )
+        #expect(HubKeyInterception.route(pendingSearchSpace) == .typeSearch(" "))
+    }
+
+    @Test("Full Keyboard Access Tab traversal and focused-card Space/Return/Arrow routing")
+    func hubKeyInterceptionFullKeyboardAccess() {
+        for (isEditing, isCard, isControl) in [(false, false, false), (true, false, false), (false, true, false), (false, false, true)] {
+            let tab = HubKeyEventContext(
+                keyCode: 48,
+                characters: "\t",
+                charactersIgnoringModifiers: "\t",
+                isEditingText: isEditing,
+                isCardFocused: isCard,
+                isControlFocused: isControl
+            )
+            let shiftTab = HubKeyEventContext(
+                keyCode: 48,
+                modifierFlags: [.shift],
+                characters: "\u{19}",
+                charactersIgnoringModifiers: "\t",
+                isEditingText: isEditing,
+                isCardFocused: isCard,
+                isControlFocused: isControl
+            )
+            #expect(HubKeyInterception.route(tab) == .passToSystem)
+            #expect(HubKeyInterception.route(shiftTab) == .passToSystem)
+        }
+
+        let cardSpace = HubKeyEventContext(keyCode: 49, characters: " ", charactersIgnoringModifiers: " ", isCardFocused: true)
+        #expect(HubKeyInterception.route(cardSpace) == .confirm(.sourceFormatting))
+
+        let cardReturn = HubKeyEventContext(keyCode: 36, characters: "\r", charactersIgnoringModifiers: "\r", isCardFocused: true)
+        #expect(HubKeyInterception.route(cardReturn) == .confirm(.sourceFormatting))
+
+        let cardShiftReturn = HubKeyEventContext(keyCode: 36, modifierFlags: [.shift], characters: "\r", charactersIgnoringModifiers: "\r", isCardFocused: true)
+        #expect(HubKeyInterception.route(cardShiftReturn) == .confirm(.plainText))
+
+        let cardArrowRight = HubKeyEventContext(keyCode: 124, modifierFlags: [.function, .numericPad], isCardFocused: true)
+        #expect(HubKeyInterception.route(cardArrowRight) == .move(.right))
+
+        let cardQuickPaste = HubKeyEventContext(keyCode: 19, modifierFlags: [.command], characters: "2", charactersIgnoringModifiers: "2", isCardFocused: true)
+        #expect(HubKeyInterception.route(cardQuickPaste) == .quickPaste(1))
+
+        let controlSpace = HubKeyEventContext(keyCode: 49, characters: " ", charactersIgnoringModifiers: " ", isControlFocused: true)
+        #expect(HubKeyInterception.route(controlSpace) == .passToSystem)
+
+        let controlEscape = HubKeyEventContext(keyCode: 53, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isControlFocused: true)
+        #expect(HubKeyInterception.route(controlEscape) == .cancel)
+    }
+
+    @Test("HubFocusTarget keeps card focus and selection synchronized")
+    func hubFocusTargetSyncsSelectionAndFocus() {
+        let alpha = UUID()
+        let beta = UUID()
+
+        #expect(HubFocusTarget.syncedSelection(for: .card(beta), currentSelection: alpha) == beta)
+        #expect(HubFocusTarget.syncedSelection(for: .search, currentSelection: alpha) == alpha)
+        #expect(HubFocusTarget.syncedSelection(for: nil, currentSelection: alpha) == alpha)
+
+        #expect(HubFocusTarget.syncedFocus(afterMovingSelectionTo: beta, currentFocus: .card(alpha)) == .card(beta))
+        #expect(HubFocusTarget.syncedFocus(afterMovingSelectionTo: nil, currentFocus: .card(alpha)) == nil)
+        #expect(HubFocusTarget.syncedFocus(afterMovingSelectionTo: beta, currentFocus: .search) == .search)
+        #expect(HubFocusTarget.syncedFocus(afterMovingSelectionTo: beta, currentFocus: nil) == nil)
+    }
+
+    @Test("Collection shortcuts route through the key router, even while editing text")
+    func collectionShortcutsRoute() {
+        func route(_ code: UInt16, _ flags: NSEvent.ModifierFlags, _ chars: String?) -> HubKeyAction {
+            HubKeyInterception.route(HubKeyEventContext(
+                keyCode: code,
+                modifierFlags: flags,
+                characters: chars,
+                charactersIgnoringModifiers: chars,
+                isEditingText: true
+            ))
+        }
+        #expect(route(18, [.command, .option], "1") == .toggleCollectionAtIndex(0))
+        #expect(route(33, [.command], "[") == .cycleCollection(-1))
+        #expect(route(30, [.command], "]") == .cycleCollection(1))
+        #expect(route(45, [.command, .shift], "n") == .newCollection)
+    }
 }
 #elseif canImport(XCTest)
 import XCTest
