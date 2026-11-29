@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import CoreGraphics
 
@@ -305,6 +306,147 @@ struct ScreenshotDocumentTests {
         #expect(session.visibleImageRect == crop)
         session.undo()
         #expect(session.visibleImageRect == .zero)
+    }
+
+    // MARK: Zoom and viewport mapping
+
+    @Test("Zoom stepping walks discrete steps and clamps at bounds")
+    func zoomSteppingAndClamping() {
+        #expect(EditorZoom.clamped(0.01) == EditorZoom.minZoom)
+        #expect(EditorZoom.clamped(25.0) == EditorZoom.maxZoom)
+        #expect(EditorZoom.clamped(.nan) == EditorZoom.defaultZoom)
+        #expect(EditorZoom.clamped(.infinity) == EditorZoom.defaultZoom)
+
+        #expect(EditorZoom.steppedIn(from: 1.0) == 1.25)
+        #expect(EditorZoom.steppedIn(from: 1.37) == 1.5)
+        #expect(EditorZoom.steppedIn(from: EditorZoom.maxZoom) == EditorZoom.maxZoom)
+        #expect(!EditorZoom.canZoomIn(EditorZoom.maxZoom))
+
+        #expect(EditorZoom.steppedOut(from: 1.0) == 0.75)
+        #expect(EditorZoom.steppedOut(from: 1.37) == 1.25)
+        #expect(EditorZoom.steppedOut(from: EditorZoom.minZoom) == EditorZoom.minZoom)
+        #expect(!EditorZoom.canZoomOut(EditorZoom.minZoom))
+
+        #expect(EditorZoom.formattedPercentage(0.5) == "50%")
+        #expect(EditorZoom.formattedPercentage(1.0) == "100%")
+        #expect(EditorZoom.formattedPercentage(4.0) == "400%")
+        #expect(EditorZoom.isDefault(1.0))
+        #expect(!EditorZoom.isDefault(1.25))
+    }
+
+    @Test("Pinch magnification multiplies base zoom and clamps safely")
+    func pinchZoomClamping() {
+        #expect(abs(EditorZoom.pinch(baseZoom: 1.0, magnification: 2.0) - 2.0) < 0.0001)
+        #expect(abs(EditorZoom.pinch(baseZoom: 2.0, magnification: 0.25) - 0.5) < 0.0001)
+        #expect(EditorZoom.pinch(baseZoom: 4.0, magnification: 5.0) == EditorZoom.maxZoom)
+        #expect(EditorZoom.pinch(baseZoom: 0.5, magnification: 0.1) == EditorZoom.minZoom)
+        #expect(EditorZoom.pinch(baseZoom: 1.5, magnification: 0) == 1.5)
+        #expect(EditorZoom.pinch(baseZoom: 1.5, magnification: -2) == 1.5)
+        #expect(EditorZoom.pinch(baseZoom: 1.5, magnification: .nan) == 1.5)
+    }
+
+    @Test("Zoom keyboard shortcuts decode Cmd+, Cmd=, Cmd-, Cmd0 and numpad variants")
+    func zoomKeyboardCommands() {
+        #expect(EditorZoom.command(forKeyCode: 24, characters: "=", modifiers: [.command]) == .zoomIn)
+        #expect(EditorZoom.command(forKeyCode: 24, characters: "+", modifiers: [.command, .shift]) == .zoomIn)
+        #expect(EditorZoom.command(forKeyCode: 24, characters: "=", modifiers: [.command, .shift]) == .zoomIn)
+        #expect(EditorZoom.command(forKeyCode: 69, characters: "+", modifiers: [.command, .numericPad]) == .zoomIn)
+        #expect(EditorZoom.command(forKeyCode: 27, characters: "-", modifiers: [.command]) == .zoomOut)
+        #expect(EditorZoom.command(forKeyCode: 78, characters: "-", modifiers: [.command, .numericPad]) == .zoomOut)
+        #expect(EditorZoom.command(forKeyCode: 29, characters: "0", modifiers: [.command]) == .reset)
+        #expect(EditorZoom.command(forKeyCode: 82, characters: "0", modifiers: [.command, .numericPad]) == .reset)
+        #expect(EditorZoom.command(forKeyCode: 24, characters: "=", modifiers: []) == nil)
+        #expect(EditorZoom.command(forKeyCode: 24, characters: "=", modifiers: [.command, .option]) == nil)
+    }
+
+    @Test("Viewport and canvas coordinates round-trip across 50%, 100%, 200%, and 400% zoom with offsets")
+    func bidirectionalCoordinateMapping() {
+        let viewport = CGSize(width: 800, height: 600)
+        let croppedImage = CGRect(x: 120, y: 80, width: 800, height: 400)
+        let scrollOffset = CGPoint(x: 175, y: 95)
+        let samplePoints = [
+            CGPoint(x: 120, y: 80),
+            CGPoint(x: 920, y: 480),
+            CGPoint(x: 520, y: 280),
+            CGPoint(x: 245.5, y: 392.25)
+        ]
+
+        for zoom in [CGFloat(0.5), 1.0, 2.0, 4.0] {
+            let transform = EditorViewportTransform(
+                viewportSize: viewport,
+                visibleImageRect: croppedImage,
+                zoom: zoom,
+                padding: 12
+            )
+
+            #expect(transform.isScrollable == (zoom > 1.0))
+
+            for point in samplePoints {
+                let display = transform.toDisplayPoint(point)
+                let backFromContent = transform.toImagePoint(display)
+                #expect(abs(backFromContent.x - point.x) < 0.0001)
+                #expect(abs(backFromContent.y - point.y) < 0.0001)
+
+                let viewportPoint = transform.toViewportPoint(fromImage: point, scrollOffset: scrollOffset)
+                let backFromViewport = transform.toImagePoint(fromViewport: viewportPoint, scrollOffset: scrollOffset)
+                #expect(abs(backFromViewport.x - point.x) < 0.0001)
+                #expect(abs(backFromViewport.y - point.y) < 0.0001)
+            }
+
+            let rect = CGRect(x: 200, y: 150, width: 160, height: 90)
+            let frame = transform.frameFor(imageRect: rect)
+            #expect(abs(frame.width - rect.width * transform.displayScale) < 0.0001)
+            #expect(abs(frame.height - rect.height * transform.displayScale) < 0.0001)
+        }
+
+        let zoomed = EditorViewportTransform(viewportSize: viewport, visibleImageRect: croppedImage, zoom: 2.0, padding: 12)
+        let clampedTopLeft = zoomed.toImagePoint(CGPoint(x: -500, y: -500), clamped: true)
+        #expect(abs(clampedTopLeft.x - croppedImage.minX) < 0.0001)
+        #expect(abs(clampedTopLeft.y - croppedImage.maxY) < 0.0001)
+    }
+
+    @Test("Hit-testing scales tolerance inversely with zoom and selects the nearest handle")
+    func zoomAwareHitTesting() {
+        let visible = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let rectAnnotation = box(100, 100, 100)
+
+        let zoomedIn = EditorViewportTransform(viewportSize: CGSize(width: 800, height: 600), visibleImageRect: visible, zoom: 4.0)
+        #expect(abs(zoomedIn.hitTolerance(screenPoints: 10) - 2.5) < 0.0001)
+        #expect(zoomedIn.hitHandle(at: CGPoint(x: 102, y: 200), in: rectAnnotation)?.handle == .topLeading)
+        #expect(zoomedIn.hitHandle(at: CGPoint(x: 106, y: 200), in: rectAnnotation) == nil)
+        #expect(zoomedIn.hitAnnotation(at: CGPoint(x: 201.5, y: 150), in: [rectAnnotation])?.id == rectAnnotation.id)
+        #expect(zoomedIn.hitAnnotation(at: CGPoint(x: 205, y: 150), in: [rectAnnotation]) == nil)
+
+        let zoomedOut = EditorViewportTransform(viewportSize: CGSize(width: 800, height: 600), visibleImageRect: visible, zoom: 0.5)
+        #expect(abs(zoomedOut.hitTolerance(screenPoints: 10) - 20) < 0.0001)
+        #expect(zoomedOut.hitHandle(at: CGPoint(x: 115, y: 200), in: rectAnnotation)?.handle == .topLeading)
+        #expect(zoomedOut.hitAnnotation(at: CGPoint(x: 212, y: 150), in: [rectAnnotation])?.id == rectAnnotation.id)
+    }
+
+    @Test("Crop rect clamping keeps constrained and freeform crops inside visible bounds at any zoom")
+    func cropRectClampingAtNon100Zoom() {
+        let visible = CGRect(x: 50, y: 40, width: 300, height: 200)
+        let transform = EditorViewportTransform(
+            viewportSize: CGSize(width: 600, height: 400),
+            visibleImageRect: visible,
+            zoom: 3.0,
+            padding: 12
+        )
+
+        let startContent = transform.toDisplayPoint(CGPoint(x: 280, y: 180))
+        let beyondRightEdge = CGPoint(x: transform.displayRect.maxX + 200, y: transform.displayRect.minY - 100)
+        let startImage = transform.toImagePoint(startContent)
+        let endImage = transform.toImagePoint(beyondRightEdge)
+
+        let freeform = transform.clampedCropRect(from: startImage, to: endImage, constrained: false)
+        #expect(visible.contains(freeform))
+        #expect(abs(freeform.minX - 280) < 0.0001)
+        #expect(abs(freeform.maxX - visible.maxX) < 0.0001)
+        #expect(abs(freeform.maxY - visible.maxY) < 0.0001)
+
+        let square = transform.clampedCropRect(from: CGPoint(x: 280, y: 200), to: CGPoint(x: 340, y: 100), constrained: true)
+        #expect(visible.contains(square))
+        #expect(abs(square.maxX - visible.maxX) < 0.0001)
     }
 }
 #endif

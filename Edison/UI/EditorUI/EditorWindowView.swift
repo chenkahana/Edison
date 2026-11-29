@@ -50,7 +50,13 @@ private struct EditorSessionView: View {
     @State private var isSnapped = false
     @State private var cropDraft: CGRect?
     @State private var textDraft: EditorTextDraft?
+    @State private var zoom: CGFloat = EditorZoom.defaultZoom
+    @GestureState private var pinchMagnification: CGFloat = 1.0
     @FocusState private var isTextFieldFocused: Bool
+
+    private var effectiveZoom: CGFloat {
+        EditorZoom.pinch(baseZoom: zoom, magnification: pinchMagnification)
+    }
 
     private static let palette: [(name: String, color: CodableColor)] = [
         ("Red", .systemRed),
@@ -103,6 +109,9 @@ private struct EditorSessionView: View {
         }
         .onChange(of: session.id) { _, _ in
             resetTransientState()
+        }
+        .onChange(of: session.currentSnapshot.cropRect) { _, _ in
+            zoom = EditorZoom.defaultZoom
         }
         .onChange(of: tool) { _, _ in
             commitTextIfNeeded()
@@ -275,6 +284,8 @@ private struct EditorSessionView: View {
                 .lineLimit(1)
                 .truncationMode(.head)
 
+            zoomControl
+
             Text("\(Int(visibleImageRect.width)) × \(Int(visibleImageRect.height))")
                 .font(HubTheme.TypeRamp.size11MediumMonoDigit)
                 .foregroundStyle(HubTheme.textSecondary)
@@ -282,6 +293,47 @@ private struct EditorSessionView: View {
         .padding(.horizontal, HubTheme.Space.x3)
         .padding(.vertical, HubTheme.Space.x1)
         .background(HubTheme.cardFillMuted, in: RoundedRectangle(cornerRadius: HubTheme.Radius.menu, style: .continuous))
+    }
+
+    private var zoomControl: some View {
+        HStack(spacing: 2) {
+            Button {
+                applyZoom(EditorZoom.steppedOut(from: effectiveZoom))
+            } label: {
+                Image(systemName: "minus.magnifyingglass")
+                    .font(HubTheme.TypeRamp.size11MediumMonoDigit)
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.borderless)
+            .disabled(!EditorZoom.canZoomOut(effectiveZoom))
+            .help("Zoom Out (⌘−)")
+            .accessibilityLabel("Zoom Out")
+
+            Button {
+                applyZoom(EditorZoom.defaultZoom)
+            } label: {
+                Text(EditorZoom.formattedPercentage(effectiveZoom))
+                    .font(HubTheme.TypeRamp.size11MediumMonoDigit)
+                    .foregroundStyle(EditorZoom.isDefault(effectiveZoom) ? HubTheme.textSecondary : HubTheme.accentBrand)
+                    .frame(minWidth: 38, minHeight: 22)
+            }
+            .buttonStyle(.borderless)
+            .help(EditorZoom.isDefault(effectiveZoom) ? "Zoom 100% (⌘0)" : "Reset Zoom to Fit (⌘0)")
+            .accessibilityLabel("Zoom \(EditorZoom.formattedPercentage(effectiveZoom))")
+            .accessibilityHint("Resets zoom to fit")
+
+            Button {
+                applyZoom(EditorZoom.steppedIn(from: effectiveZoom))
+            } label: {
+                Image(systemName: "plus.magnifyingglass")
+                    .font(HubTheme.TypeRamp.size11MediumMonoDigit)
+                    .frame(width: 22, height: 22)
+            }
+            .buttonStyle(.borderless)
+            .disabled(!EditorZoom.canZoomIn(effectiveZoom))
+            .help("Zoom In (⌘+)")
+            .accessibilityLabel("Zoom In")
+        }
     }
 
     private var hintText: String {
@@ -301,73 +353,99 @@ private struct EditorSessionView: View {
 
     private var canvas: some View {
         GeometryReader { proxy in
-            let displayRect = fittedImageRect(in: proxy.size, imageSize: visibleImageRect.size)
+            let transform = EditorViewportTransform(
+                viewportSize: proxy.size,
+                visibleImageRect: visibleImageRect,
+                zoom: effectiveZoom,
+                padding: HubTheme.Space.x3
+            )
 
-            ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: HubTheme.Radius.card, style: .continuous)
-                    .fill(HubTheme.cardFillMuted)
-
-                if let image = basePreviewImage() {
-                    Image(nsImage: image)
-                        .resizable()
-                        .interpolation(.high)
-                        .frame(width: displayRect.width, height: displayRect.height)
-                        .position(x: displayRect.midX, y: displayRect.midY)
-                        .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
-                }
-
-                annotationCanvas(displayRect: displayRect)
-
-                if let selected = currentSelection, textDraft?.editingID != selected.id {
-                    selectionOverlay(for: selected, displayRect: displayRect)
-                }
-
-                if let cropDraft {
-                    cropOverlay(cropDraft, displayRect: displayRect)
-                }
-
-                Rectangle()
-                    .fill(.clear)
-                    .contentShape(Rectangle())
-                    .gesture(dragGesture(displayRect: displayRect))
-                    .onContinuousHover { phase in
-                        switch phase {
-                        case let .active(location):
-                            cursor(at: toImagePoint(location, displayRect: displayRect)).set()
-                        case .ended:
-                            NSCursor.arrow.set()
-                        }
+            ScrollView([.horizontal, .vertical], showsIndicators: transform.isScrollable) {
+                ZStack(alignment: .topLeading) {
+                    if let image = basePreviewImage() {
+                        Image(nsImage: image)
+                            .resizable()
+                            .interpolation(.high)
+                            .frame(width: transform.displayRect.width, height: transform.displayRect.height)
+                            .position(x: transform.displayRect.midX, y: transform.displayRect.midY)
+                            .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
                     }
 
-                if let textDraft {
-                    textEditor(textDraft, displayRect: displayRect)
+                    annotationCanvas(transform: transform)
+
+                    if let selected = currentSelection, textDraft?.editingID != selected.id {
+                        selectionOverlay(for: selected, transform: transform)
+                    }
+
+                    if let cropDraft {
+                        cropOverlay(cropDraft, transform: transform)
+                    }
+
+                    Rectangle()
+                        .fill(.clear)
+                        .contentShape(Rectangle())
+                        .gesture(dragGesture(transform: transform))
+                        .onContinuousHover { phase in
+                            switch phase {
+                            case let .active(location):
+                                cursor(at: transform.toImagePoint(location), transform: transform).set()
+                            case .ended:
+                                NSCursor.arrow.set()
+                            }
+                        }
+
+                    if let textDraft {
+                        textEditor(textDraft, transform: transform)
+                    }
                 }
+                .frame(width: transform.contentSize.width, height: transform.contentSize.height, alignment: .topLeading)
             }
+            .background(
+                RoundedRectangle(cornerRadius: HubTheme.Radius.card, style: .continuous)
+                    .fill(HubTheme.cardFillMuted)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: HubTheme.Radius.card, style: .continuous))
+            .simultaneousGesture(magnifyGesture)
         }
+    }
+
+    private var magnifyGesture: some Gesture {
+        MagnifyGesture()
+            .updating($pinchMagnification) { value, state, _ in
+                state = value.magnification
+            }
+            .onEnded { value in
+                zoom = EditorZoom.pinch(baseZoom: zoom, magnification: value.magnification)
+            }
     }
 
     /// Draws annotations with the same renderer used for export.
-    private func annotationCanvas(displayRect: CGRect) -> some View {
-        let visible = visibleImageRect
+    private func annotationCanvas(transform: EditorViewportTransform) -> some View {
+        let visible = transform.visibleImageRect
+        let displayRect = transform.displayRect
         let hiddenID = textDraft?.editingID
         let annotations = displayedSnapshot.annotations.filter { $0.id != hiddenID }
 
-        return Canvas { context, _ in
-            guard visible.width > 0, visible.height > 0 else { return }
-            let scale = displayRect.width / visible.width
+        return Canvas { context, size in
+            guard visible.width > 0, visible.height > 0,
+                  size.width > 0, size.height > 0 else { return }
+            let scaleX = size.width / visible.width
+            let scaleY = size.height / visible.height
             context.withCGContext { cgContext in
-                cgContext.translateBy(x: displayRect.minX, y: displayRect.maxY)
-                cgContext.scaleBy(x: scale, y: -displayRect.height / visible.height)
+                cgContext.translateBy(x: 0, y: size.height)
+                cgContext.scaleBy(x: scaleX, y: -scaleY)
                 cgContext.translateBy(x: -visible.minX, y: -visible.minY)
                 cgContext.clip(to: visible)
-                session.drawAnnotations(annotations, in: cgContext, displayScale: scale)
+                session.drawAnnotations(annotations, in: cgContext, displayScale: scaleX)
             }
         }
+        .frame(width: displayRect.width, height: displayRect.height)
+        .position(x: displayRect.midX, y: displayRect.midY)
         .allowsHitTesting(false)
     }
 
-    private func selectionOverlay(for annotation: ScreenshotAnnotation, displayRect: CGRect) -> some View {
-        let rect = frameFor(rect: annotation.bounds, displayRect: displayRect).insetBy(dx: -4, dy: -4)
+    private func selectionOverlay(for annotation: ScreenshotAnnotation, transform: EditorViewportTransform) -> some View {
+        let rect = transform.frameFor(imageRect: annotation.bounds).insetBy(dx: -4, dy: -4)
         return ZStack {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .stroke(Color.white.opacity(0.95), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
@@ -381,14 +459,15 @@ private struct EditorSessionView: View {
                     .overlay(Circle().strokeBorder(HubTheme.accentBrand, lineWidth: 2))
                     .frame(width: 11, height: 11)
                     .shadow(color: .black.opacity(0.35), radius: 1.5)
-                    .position(toDisplayPoint(handle.point, displayRect: displayRect))
+                    .position(transform.toDisplayPoint(handle.point))
             }
         }
         .allowsHitTesting(false)
     }
 
-    private func cropOverlay(_ crop: CGRect, displayRect: CGRect) -> some View {
-        let frame = frameFor(rect: crop, displayRect: displayRect)
+    private func cropOverlay(_ crop: CGRect, transform: EditorViewportTransform) -> some View {
+        let displayRect = transform.displayRect
+        let frame = transform.frameFor(imageRect: crop)
         return ZStack(alignment: .topLeading) {
             Path { path in
                 path.addRect(displayRect)
@@ -412,10 +491,9 @@ private struct EditorSessionView: View {
         .allowsHitTesting(false)
     }
 
-    private func textEditor(_ draft: EditorTextDraft, displayRect: CGRect) -> some View {
-        let scale = visibleImageRect.width > 0 ? displayRect.width / visibleImageRect.width : 1
+    private func textEditor(_ draft: EditorTextDraft, transform: EditorViewportTransform) -> some View {
         let fontSize = (currentSelection?.id == draft.editingID ? currentSelection?.fontSize : nil) ?? style.fontSize
-        let topLeft = toDisplayPoint(draft.topLeft, displayRect: displayRect)
+        let topLeft = transform.toDisplayPoint(draft.topLeft)
         let color = (draft.editingID.flatMap { id in session.currentSnapshot.annotations.first { $0.id == id }?.color }) ?? style.color
 
         return TextField(
@@ -426,7 +504,7 @@ private struct EditorSessionView: View {
             )
         )
         .textFieldStyle(.plain)
-        .font(Font(ScreenshotAnnotationRenderer.textFont(size: max(fontSize * scale, 11))))
+        .font(Font(ScreenshotAnnotationRenderer.textFont(size: max(fontSize * transform.displayScale, 11))))
         .foregroundStyle(color.color)
         .shadow(color: .black.opacity(0.45), radius: 2)
         .fixedSize()
@@ -443,15 +521,15 @@ private struct EditorSessionView: View {
 
     // MARK: - Gestures
 
-    private func dragGesture(displayRect: CGRect) -> some Gesture {
+    private func dragGesture(transform: EditorViewportTransform) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
-                let imagePoint = toImagePoint(value.location, displayRect: displayRect)
+                let imagePoint = transform.toImagePoint(value.location)
                 let shift = NSEvent.modifierFlags.contains(.shift)
                 if dragContext == nil {
-                    beginDrag(at: imagePoint)
+                    beginDrag(at: imagePoint, transform: transform)
                 } else {
-                    updateDrag(to: imagePoint, constrained: shift)
+                    updateDrag(to: imagePoint, constrained: shift, transform: transform)
                 }
             }
             .onEnded { _ in
@@ -459,7 +537,7 @@ private struct EditorSessionView: View {
             }
     }
 
-    private func beginDrag(at point: CGPoint) {
+    private func beginDrag(at point: CGPoint, transform: EditorViewportTransform) {
         if textDraft != nil {
             commitTextIfNeeded()
             dragContext = .ignored
@@ -467,18 +545,19 @@ private struct EditorSessionView: View {
         }
 
         // Handles and the selected mark stay directly manipulable from every tool.
-        if let handle = handle(at: point) {
+        if let handle = handle(at: point, transform: transform) {
             dragContext = .resize(handle: handle, base: displayedSnapshot)
             return
         }
-        if tool != .text, let selected = currentSelection, selected.contains(point) {
+        if tool != .text, let selected = currentSelection,
+           selected.contains(point, tolerance: transform.hitTolerance(screenPoints: 8)) {
             dragContext = .move(annotationID: selected.id, start: point, base: displayedSnapshot)
             return
         }
 
         switch tool {
         case .select:
-            if let annotation = annotation(at: point) {
+            if let annotation = annotation(at: point, transform: transform) {
                 session.selectedAnnotationID = annotation.id
                 dragContext = .move(annotationID: annotation.id, start: point, base: displayedSnapshot)
             } else {
@@ -508,7 +587,7 @@ private struct EditorSessionView: View {
             dragContext = .move(annotationID: annotation.id, start: point, base: snapshot)
 
         case .text:
-            if let existing = annotation(at: point), existing.kind == .text {
+            if let existing = annotation(at: point, transform: transform), existing.kind == .text {
                 session.selectedAnnotationID = existing.id
                 textDraft = EditorTextDraft(
                     topLeft: CGPoint(x: existing.rect.minX, y: existing.rect.maxY),
@@ -528,7 +607,7 @@ private struct EditorSessionView: View {
         }
     }
 
-    private func updateDrag(to point: CGPoint, constrained: Bool) {
+    private func updateDrag(to point: CGPoint, constrained: Bool, transform: EditorViewportTransform) {
         guard let dragContext else { return }
 
         switch dragContext {
@@ -567,7 +646,8 @@ private struct EditorSessionView: View {
             guard var snapshot = draftSnapshot,
                   let index = snapshot.annotations.firstIndex(where: { $0.id == annotationID }) else { return }
             var annotation = snapshot.annotations[index]
-            if let last = annotation.points.last, hypot(last.x - point.x, last.y - point.y) < 1.5 { return }
+            let minSpacing = min(1.5, 1.5 / max(transform.displayScale, 1))
+            if let last = annotation.points.last, hypot(last.x - point.x, last.y - point.y) < minSpacing { return }
             annotation.points.append(point)
             annotation.rect = CGRect(enclosing: annotation.points)
             snapshot.annotations[index] = annotation
@@ -575,9 +655,7 @@ private struct EditorSessionView: View {
 
         case let .crop(start):
             updateSnapFeedback(constrained)
-            cropDraft = constrained
-                ? AnnotationConstraint.squareRect(start: start, end: point).intersection(visibleImageRect)
-                : CGRect(segmentFrom: start, to: point)
+            cropDraft = transform.clampedCropRect(from: start, to: point, constrained: constrained)
 
         case .ignored:
             break
@@ -673,6 +751,22 @@ private struct EditorSessionView: View {
             return false
         }
 
+        if let zoomCommand = EditorZoom.command(
+            forKeyCode: event.keyCode,
+            characters: characters,
+            modifiers: modifiers
+        ) {
+            switch zoomCommand {
+            case .zoomIn:
+                applyZoom(EditorZoom.steppedIn(from: effectiveZoom))
+            case .zoomOut:
+                applyZoom(EditorZoom.steppedOut(from: effectiveZoom))
+            case .reset:
+                applyZoom(EditorZoom.defaultZoom)
+            }
+            return true
+        }
+
         if modifiers == [.command] {
             switch (event.keyCode, characters) {
             case (36, _), (76, _):
@@ -732,6 +826,13 @@ private struct EditorSessionView: View {
     }
 
     // MARK: - Actions
+
+    private func applyZoom(_ target: CGFloat) {
+        let clamped = EditorZoom.clamped(target)
+        withAnimation(HubTheme.Anim.motion(HubTheme.Anim.fastSpring)) {
+            zoom = clamped
+        }
+    }
 
     private func apply(color: CodableColor) {
         if currentSelection != nil {
@@ -851,18 +952,19 @@ private struct EditorSessionView: View {
     }
 
     /// Resize over a handle, a hand over what can be moved, an I-beam for Text, a crosshair for drawing.
-    private func cursor(at point: CGPoint) -> NSCursor {
-        if textDraft == nil, let handle = handle(at: point) {
+    private func cursor(at point: CGPoint, transform: EditorViewportTransform) -> NSCursor {
+        if textDraft == nil, let handle = handle(at: point, transform: transform) {
             if #available(macOS 15, *), let position = handle.handle.frameResizePosition {
                 return .frameResize(position: position, directions: .all)
             }
             return .crosshair
         }
-        if tool != .text, let selected = currentSelection, selected.contains(point) {
+        if tool != .text, let selected = currentSelection,
+           selected.contains(point, tolerance: transform.hitTolerance(screenPoints: 8)) {
             return .openHand
         }
         switch tool {
-        case .select: return annotation(at: point) == nil ? .arrow : .openHand
+        case .select: return annotation(at: point, transform: transform) == nil ? .arrow : .openHand
         case .text: return .iBeam
         default: return .crosshair
         }
@@ -870,67 +972,19 @@ private struct EditorSessionView: View {
 
     // MARK: - Geometry helpers
 
-    private func annotation(at point: CGPoint) -> ScreenshotAnnotation? {
-        displayedSnapshot.annotations.reversed().first(where: { $0.contains(point) })
+    private func annotation(at point: CGPoint, transform: EditorViewportTransform) -> ScreenshotAnnotation? {
+        transform.hitAnnotation(at: point, in: displayedSnapshot.annotations)
     }
 
-    private func handle(at point: CGPoint) -> ScreenshotAnnotationHandle? {
+    private func handle(at point: CGPoint, transform: EditorViewportTransform) -> ScreenshotAnnotationHandle? {
         guard let selected = currentSelection else { return nil }
-        let tolerance = max(8, 12 * visibleImageRect.width / 1000)
-        return selected.handles().first(where: { hypot($0.point.x - point.x, $0.point.y - point.y) <= tolerance })
+        return transform.hitHandle(at: point, in: selected)
     }
 
     private func basePreviewImage() -> NSImage? {
         let rect = visibleImageRect
         guard let cropped = session.croppedBaseImage(to: rect) else { return nil }
         return NSImage(cgImage: cropped, size: rect.size)
-    }
-
-    private func fittedImageRect(in available: CGSize, imageSize: CGSize) -> CGRect {
-        guard imageSize.width > 0, imageSize.height > 0 else {
-            return CGRect(origin: .zero, size: available)
-        }
-
-        // Never upscale small captures past 2× — they turn mushy.
-        let scale = min(available.width / imageSize.width, available.height / imageSize.height, 2)
-        let fitted = CGSize(width: imageSize.width * scale, height: imageSize.height * scale)
-        return CGRect(
-            x: (available.width - fitted.width) * 0.5,
-            y: (available.height - fitted.height) * 0.5,
-            width: fitted.width,
-            height: fitted.height
-        )
-    }
-
-    private func toImagePoint(_ location: CGPoint, displayRect: CGRect) -> CGPoint {
-        guard displayRect.width > 0, displayRect.height > 0 else { return .zero }
-        let normalizedX = ((location.x - displayRect.minX) / displayRect.width).clamped(to: 0...1)
-        let normalizedY = ((location.y - displayRect.minY) / displayRect.height).clamped(to: 0...1)
-        return CGPoint(
-            x: visibleImageRect.minX + normalizedX * visibleImageRect.width,
-            y: visibleImageRect.minY + (1 - normalizedY) * visibleImageRect.height
-        )
-    }
-
-    private func toDisplayPoint(_ point: CGPoint, displayRect: CGRect) -> CGPoint {
-        guard visibleImageRect.width > 0, visibleImageRect.height > 0 else { return .zero }
-        let normalizedX = (point.x - visibleImageRect.minX) / visibleImageRect.width
-        let normalizedY = (point.y - visibleImageRect.minY) / visibleImageRect.height
-        return CGPoint(
-            x: displayRect.minX + normalizedX * displayRect.width,
-            y: displayRect.minY + (1 - normalizedY) * displayRect.height
-        )
-    }
-
-    private func frameFor(rect: CGRect, displayRect: CGRect) -> CGRect {
-        let origin = toDisplayPoint(CGPoint(x: rect.minX, y: rect.maxY), displayRect: displayRect)
-        let opposite = toDisplayPoint(CGPoint(x: rect.maxX, y: rect.minY), displayRect: displayRect)
-        return CGRect(
-            x: min(origin.x, opposite.x),
-            y: min(origin.y, opposite.y),
-            width: abs(opposite.x - origin.x),
-            height: abs(opposite.y - origin.y)
-        )
     }
 
     private func center(of rect: CGRect) -> CGPoint {
@@ -943,6 +997,7 @@ private struct EditorSessionView: View {
         dragContext = nil
         cropDraft = nil
         textDraft = nil
+        zoom = EditorZoom.defaultZoom
     }
 }
 
@@ -1075,12 +1130,6 @@ private struct EditorWindowAccessor: NSViewRepresentable {
         func windowShouldClose(_ sender: NSWindow) -> Bool {
             parent.onShouldClose()
         }
-    }
-}
-
-private extension CGFloat {
-    func clamped(to range: ClosedRange<CGFloat>) -> CGFloat {
-        Swift.min(Swift.max(self, range.lowerBound), range.upperBound)
     }
 }
 
