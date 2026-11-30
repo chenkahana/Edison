@@ -724,7 +724,7 @@ final class CaptureMagnifierView: NSView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold),
+            .font: CaptureOverlayFonts.readout,
             .foregroundColor: NSColor.white.withAlphaComponent(0.95),
             .paragraphStyle: paragraph
         ]
@@ -738,6 +738,15 @@ final class CaptureMagnifierView: NSView {
         )
         text.draw(in: footerRect)
     }
+}
+
+/// Resolved once: the overlay redraws on every pointer move, and a system font lookup that comes back nil
+/// mid-drag makes CoreText throw inside `NSAttributedString.size()`, crashing the app.
+private enum CaptureOverlayFonts {
+    static let readout = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+    static let title = NSFont.systemFont(ofSize: 13, weight: .semibold)
+    static let subtitle = NSFont.systemFont(ofSize: 11, weight: .medium)
+    static let measurement = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
 }
 
 private enum SelectionResult {
@@ -1220,13 +1229,13 @@ private final class SelectionOverlayView: NSView {
         shadow.shadowBlurRadius = 3
         shadow.shadowOffset = NSSize(width: 0, height: -1)
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 13, weight: .semibold),
+            .font: CaptureOverlayFonts.title,
             .foregroundColor: NSColor.white,
             .paragraphStyle: paragraph,
             .shadow: shadow
         ]
         let subtitleAttributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 11, weight: .medium),
+            .font: CaptureOverlayFonts.subtitle,
             .foregroundColor: NSColor.white.withAlphaComponent(0.85),
             .paragraphStyle: paragraph,
             .shadow: shadow
@@ -1248,7 +1257,7 @@ private final class SelectionOverlayView: NSView {
     private func drawMeasurementBadge(for localRect: CGRect, globalRect: CGRect) {
         let text = "\(Int(globalRect.width)) × \(Int(globalRect.height))"
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .medium),
+            .font: CaptureOverlayFonts.measurement,
             .foregroundColor: NSColor.white
         ]
         let string = NSAttributedString(string: text, attributes: attributes)

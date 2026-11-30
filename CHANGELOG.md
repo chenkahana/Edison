@@ -112,6 +112,8 @@
   List rows show each item's tags.
 
 ### Capture
+- Dragging out an area no longer crashes Edison now and then. The size badge next to the crosshair looked up its
+  font on every pointer move, and a lookup that came back empty made the text drawing throw.
 - After a capture is refused for lack of Screen Recording access, the alert's Open System Settings button opens
   Privacy & Security › Screen Recording. Before, it did nothing after the first system prompt.
 - Area selection shows the crosshair cursor (window selection keeps the arrow); the arrow comes back when the
