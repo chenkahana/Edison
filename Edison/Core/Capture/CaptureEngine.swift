@@ -723,11 +723,10 @@ final class CaptureMagnifierView: NSView {
     private func drawReadout() {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: CaptureOverlayFonts.readout,
+        let attributes = CaptureOverlayFonts.attributes(font: CaptureOverlayFonts.readout, [
             .foregroundColor: NSColor.white.withAlphaComponent(0.95),
             .paragraphStyle: paragraph
-        ]
+        ])
         let text = NSAttributedString(string: readoutText, attributes: attributes)
         let textSize = text.size()
         let footerRect = CGRect(
@@ -740,13 +739,30 @@ final class CaptureMagnifierView: NSView {
     }
 }
 
-/// Resolved once: the overlay redraws on every pointer move, and a system font lookup that comes back nil
-/// mid-drag makes CoreText throw inside `NSAttributedString.size()`, crashing the app.
+/// The overlay redraws on every pointer move, so its fonts are looked up once. AppKit marks these lookups nonnull,
+/// yet one returned nil mid-drag, and a nil font in the attributes makes CoreText throw inside
+/// `NSAttributedString.size()`. A failed lookup is left out of the attributes, so the text uses the default font.
 private enum CaptureOverlayFonts {
-    static let readout = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
-    static let title = NSFont.systemFont(ofSize: 13, weight: .semibold)
-    static let subtitle = NSFont.systemFont(ofSize: 11, weight: .medium)
-    static let measurement = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
+    static let readout = checked(NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .semibold))
+    static let title = checked(NSFont.systemFont(ofSize: 13, weight: .semibold))
+    static let subtitle = checked(NSFont.systemFont(ofSize: 11, weight: .medium))
+    static let measurement = checked(NSFont.monospacedSystemFont(ofSize: 11, weight: .medium))
+
+    static func attributes(
+        font: NSFont?,
+        _ attributes: [NSAttributedString.Key: Any]
+    ) -> [NSAttributedString.Key: Any] {
+        var attributes = attributes
+        if let font {
+            attributes[.font] = font
+        }
+        return attributes
+    }
+
+    /// Swift trusts the nonnull annotation and drops `font == nil`, so this tests the pointer itself.
+    private static func checked(_ font: NSFont) -> NSFont? {
+        unsafeBitCast(font, to: UnsafeRawPointer?.self) == nil ? nil : font
+    }
 }
 
 private enum SelectionResult {
@@ -1228,18 +1244,16 @@ private final class SelectionOverlayView: NSView {
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.6)
         shadow.shadowBlurRadius = 3
         shadow.shadowOffset = NSSize(width: 0, height: -1)
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: CaptureOverlayFonts.title,
+        let attributes = CaptureOverlayFonts.attributes(font: CaptureOverlayFonts.title, [
             .foregroundColor: NSColor.white,
             .paragraphStyle: paragraph,
             .shadow: shadow
-        ]
-        let subtitleAttributes: [NSAttributedString.Key: Any] = [
-            .font: CaptureOverlayFonts.subtitle,
+        ])
+        let subtitleAttributes = CaptureOverlayFonts.attributes(font: CaptureOverlayFonts.subtitle, [
             .foregroundColor: NSColor.white.withAlphaComponent(0.85),
             .paragraphStyle: paragraph,
             .shadow: shadow
-        ]
+        ])
 
         let title = mode == .area ? "Drag to capture an area" : "Click a window to capture it"
         let subtitle: String
@@ -1256,10 +1270,9 @@ private final class SelectionOverlayView: NSView {
 
     private func drawMeasurementBadge(for localRect: CGRect, globalRect: CGRect) {
         let text = "\(Int(globalRect.width)) × \(Int(globalRect.height))"
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: CaptureOverlayFonts.measurement,
+        let attributes = CaptureOverlayFonts.attributes(font: CaptureOverlayFonts.measurement, [
             .foregroundColor: NSColor.white
-        ]
+        ])
         let string = NSAttributedString(string: text, attributes: attributes)
         let size = string.size()
         let badgeRect = CGRect(

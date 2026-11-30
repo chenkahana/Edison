@@ -113,7 +113,8 @@
 
 ### Capture
 - Dragging out an area no longer crashes Edison now and then. The size badge next to the crosshair looked up its
-  font on every pointer move, and a lookup that came back empty made the text drawing throw.
+  font on every pointer move, and a lookup that came back empty made the text drawing throw. The overlay now looks
+  its fonts up once, and if a lookup fails its text uses the default font.
 - After a capture is refused for lack of Screen Recording access, the alert's Open System Settings button opens
   Privacy & Security › Screen Recording. Before, it did nothing after the first system prompt.
 - Area selection shows the crosshair cursor (window selection keeps the arrow); the arrow comes back when the
