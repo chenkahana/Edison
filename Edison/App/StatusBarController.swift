@@ -75,6 +75,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         shortcutItems[.toggleHistoryPause] = pauseItem
         menu.addItem(pauseItem)
         menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "About Edison", action: #selector(showAbout), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ","))
         if actions.checkForUpdates != nil {
             menu.addItem(NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: ""))
@@ -119,6 +120,13 @@ final class StatusBarController: NSObject, NSMenuDelegate {
 
     @objc private func openSettings() {
         actions.openSettings()
+    }
+
+    /// The standard macOS About panel: icon, name, version and build. Settings keeps only
+    /// settings (hig-extras), so About lives here, one click from the menu bar.
+    @objc private func showAbout() {
+        NSApp.activate(ignoringOtherApps: true)
+        NSApp.orderFrontStandardAboutPanel(nil)
     }
 
     @objc private func captureScreenshot() {

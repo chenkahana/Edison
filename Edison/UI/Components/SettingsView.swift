@@ -9,7 +9,6 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
     case privacy
     case intelligence
     case permissions
-    case about
 
     var id: String { rawValue }
 
@@ -22,7 +21,6 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .privacy: return "Storage & Privacy"
         case .intelligence: return "Intelligence"
         case .permissions: return "Permissions & Support"
-        case .about: return "About"
         }
     }
 
@@ -35,7 +33,6 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .privacy: return "externaldrive"
         case .intelligence: return "sparkles"
         case .permissions: return "hand.raised"
-        case .about: return "info.circle"
         }
     }
 
@@ -48,7 +45,6 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
         case .privacy: return ["history", "storage", "clear", "local"]
         case .intelligence: return ["apple intelligence", "ai", "labels", "topics", "tags", "on-device"]
         case .permissions: return ["screen recording", "accessibility", "diagnostics", "support"]
-        case .about: return ["version", "build", "bundle"]
         }
     }
 }
@@ -183,8 +179,6 @@ struct SettingsView: View {
                 )
             case .permissions:
                 permissionsPane
-            case .about:
-                aboutPane
             }
         }
     }
@@ -440,6 +434,7 @@ struct SettingsView: View {
             }
 
             LabeledContent("Last Capture Failure", value: appState.lastCaptureFailureReason ?? "None")
+            LabeledContent("Bundle Identifier", value: Bundle.main.bundleIdentifier ?? "Unavailable")
 
             HStack {
                 Button("Refresh Status") {
@@ -449,16 +444,6 @@ struct SettingsView: View {
                     appState.exportDiagnostics()
                 }
             }
-        }
-        .formStyle(.grouped)
-    }
-
-    private var aboutPane: some View {
-        Form {
-            LabeledContent("App", value: Bundle.main.edisonDisplayName)
-            LabeledContent("Version", value: Bundle.main.edisonShortVersion)
-            LabeledContent("Build", value: Bundle.main.edisonBuildNumber)
-            LabeledContent("Bundle Identifier", value: Bundle.main.bundleIdentifier ?? "Unavailable")
         }
         .formStyle(.grouped)
     }
@@ -485,8 +470,6 @@ struct SettingsView: View {
             editableSettings.intelligence = AppSettings.default.intelligence
         case .permissions:
             appState.refreshPermissionStatuses()
-        case .about:
-            break
         }
     }
 
