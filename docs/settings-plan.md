@@ -26,6 +26,12 @@ Gaps, against the guidance above:
 6. Per-pane content: several task-specific options could live where the task happens (editor default style inside the editor; capture result choice in the capture flow), per HIG "prefer letting people modify task-specific options without going to your settings area". Each move is a small design call.
 7. Craft rules (design/docs/craft-rules.md): settings controls need the same audit as the rest of Edison: pressed states (rule 5), hit targets 28pt on Mac (rule 8), concentric radii via HubTheme.Radius (rule 4, mostly fine), pop-up types (rule 13: "Copied, Press Cmd-V to Paste" in HubView is a status message in an alert and should be a toast/MessageHUD).
 
+## Decisions (delegated by Chen, 2026-12-02: "Read the guidelines, read the best practice and make a choice")
+
+1. **About leaves Settings.** Guidance is unambiguous (hig-extras: no About tab in a settings window; HIG puts About in the app menu). As a menu bar app Edison's natural home for it is the status bar menu, opening the standard macOS About panel, which already shows icon, name, version and build. The bundle identifier line moves to the Permissions & Support pane, where diagnostics live.
+2. **Opaque background in the Settings window.** hig-extras says a settings window should not be translucent, System Settings is opaque, and translucency costs readability under dense controls. Glass stays in the Hub and editor, where it is Edison's brand; Settings is a tool.
+3. **Options stay in Settings.** What Edison stores are persistent app-level defaults (launch at login, capture behavior, history limits), which HIG explicitly places in the app's settings area ("Put general, infrequently changed settings in your custom settings area"). The HIG preference for point-of-use options targets per-task choices; moving these would add editor and capture UI for options people set once. One future exception worth building as a feature, not a move: a "Make Default" for annotation style inside the editor.
+
 ## Phased plan
 
 - **Phase 0, loading (PR #104):** tolerant decoding plus tests. Lands first; everything else is polish on top of settings that actually persist.
