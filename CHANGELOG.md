@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.3 — 2026-12-02
+
+### Capture
+- Area captures on a Retina display show the area you selected. Before, Edison read Retina displays as 1×, so it
+  cropped a spot up and to the left of your selection at half its size; 1× external displays were fine. Window
+  and full-display captures on Retina displays are full resolution again instead of half.
+
 ## 2.2 — 2026-11-25
 
 ### Hub

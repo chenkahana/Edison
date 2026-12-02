@@ -335,6 +335,19 @@ struct CaptureTests {
         drag.updatePointer(CGPoint(x: 270, y: 200))
         #expect(drag.rect == CGRect(x: 130, y: 120, width: 140, height: 80))
     }
+
+    @Test("Area crops scale to the frozen frame's pixels, on Retina and on displays left of the main one")
+    func areaCropPixelRect() {
+        let retina = CGRect(x: 1920, y: 180, width: 1440, height: 900)
+        let area = CGRect(x: 1920 + 740, y: 180 + 470, width: 320, height: 185)
+        #expect(CaptureGeometry.pixelRect(of: area, inDisplayFrame: retina, imageWidth: 2880)
+            == CGRect(x: 1480, y: 490, width: 640, height: 370))
+
+        let leftOfMain = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+        let leftArea = CGRect(x: -1920 + 980, y: 290, width: 440, height: 230)
+        #expect(CaptureGeometry.pixelRect(of: leftArea, inDisplayFrame: leftOfMain, imageWidth: 1920)
+            == CGRect(x: 980, y: 560, width: 440, height: 230))
+    }
 }
 #elseif canImport(XCTest)
 import XCTest
@@ -408,6 +421,15 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(optionDrag.rect, CGRect(x: 240, y: 240, width: 120, height: 120))
         optionDrag.setModifiers(.shift)
         XCTAssertEqual(optionDrag.rect, CGRect(x: 240, y: 240, width: 120, height: 120))
+    }
+
+    func testAreaCropPixelRect() {
+        let retina = CGRect(x: 1920, y: 180, width: 1440, height: 900)
+        let area = CGRect(x: 1920 + 740, y: 180 + 470, width: 320, height: 185)
+        XCTAssertEqual(
+            CaptureGeometry.pixelRect(of: area, inDisplayFrame: retina, imageWidth: 2880),
+            CGRect(x: 1480, y: 490, width: 640, height: 370)
+        )
     }
 }
 #endif

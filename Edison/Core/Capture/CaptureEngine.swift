@@ -161,8 +161,9 @@ final class CaptureEngine {
             }
 
             let configuration = SCStreamConfiguration()
-            configuration.width = max(1, Int(CGDisplayPixelsWide(displayID)))
-            configuration.height = max(1, Int(CGDisplayPixelsHigh(displayID)))
+            let scale = Self.pixelScale(of: displayID)
+            configuration.width = max(1, Int(CGFloat(display.width) * scale))
+            configuration.height = max(1, Int(CGFloat(display.height) * scale))
             configuration.scalesToFit = false
             configuration.showsCursor = false
 
@@ -207,9 +208,14 @@ final class CaptureEngine {
 
     private func pointPixelScale(for rect: CGRect) -> CGFloat {
         guard let displayID = displayID(containing: rect.mid) else { return 2 }
-        let pixelsWide = CGFloat(CGDisplayPixelsWide(displayID))
-        let boundsWide = max(CGDisplayBounds(displayID).width, 1)
-        return max(1, pixelsWide / boundsWide)
+        return Self.pixelScale(of: displayID)
+    }
+
+    /// Backing pixels per point. `CGDisplayPixelsWide` can't be used for this: in a HiDPI (Retina) mode it returns
+    /// the width in points, which made every Retina capture 1×.
+    private static func pixelScale(of displayID: CGDirectDisplayID) -> CGFloat {
+        guard let mode = CGDisplayCopyDisplayMode(displayID), mode.width > 0 else { return 2 }
+        return max(1, CGFloat(mode.pixelWidth) / CGFloat(mode.width))
     }
 
     /// Crops `globalRect` (Cocoa bottom-left points, as produced by the selection) out of a
@@ -220,22 +226,7 @@ final class CaptureEngine {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
         }) else { return nil }
 
-        let displayFrame = screen.frame
-        let scale = pointPixelScale(for: globalRect)
-        let localRect = CGRect(
-            x: globalRect.minX - displayFrame.minX,
-            y: globalRect.minY - displayFrame.minY,
-            width: globalRect.width,
-            height: globalRect.height
-        )
-        // CGImage rows run top-down; the rect above is bottom-up, so flip before scaling to pixels.
-        let topDownY = displayFrame.height - localRect.maxY
-        let pixelRect = CGRect(
-            x: (localRect.minX * scale).rounded(),
-            y: (topDownY * scale).rounded(),
-            width: (localRect.width * scale).rounded(),
-            height: (localRect.height * scale).rounded()
-        )
+        let pixelRect = CaptureGeometry.pixelRect(of: globalRect, inDisplayFrame: screen.frame, imageWidth: frame.width)
         guard let cropped = frame.cropping(to: pixelRect) else { return nil }
         return NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:])
     }
@@ -281,6 +272,20 @@ final class CaptureEngine {
         }
     }
 
+}
+
+enum CaptureGeometry {
+    /// Where `globalRect` (AppKit bottom-left points) lies in a top-down image of the display at `displayFrame`.
+    /// The scale comes from the image itself, so a Retina display's 2× frame is cropped in pixels, not points.
+    static func pixelRect(of globalRect: CGRect, inDisplayFrame displayFrame: CGRect, imageWidth: Int) -> CGRect {
+        let scale = CGFloat(imageWidth) / max(displayFrame.width, 1)
+        return CGRect(
+            x: ((globalRect.minX - displayFrame.minX) * scale).rounded(),
+            y: ((displayFrame.maxY - globalRect.maxY) * scale).rounded(),
+            width: (globalRect.width * scale).rounded(),
+            height: (globalRect.height * scale).rounded()
+        )
+    }
 }
 
 /// Converts between AppKit's bottom-left and Core Graphics' top-left global screen coordinates.
