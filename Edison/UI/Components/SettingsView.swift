@@ -52,7 +52,8 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
 
-    @State private var selectedPane: SettingsPane? = .general
+    @State private var selectedPane: SettingsPane?
+    @AppStorage("edison.settings.lastPane") private var lastPaneRaw = SettingsPane.general.rawValue
     @State private var searchQuery = ""
     @State private var editableSettings = AppSettings.default
     @State private var editableShortcuts = ShortcutSet.default
@@ -115,15 +116,24 @@ struct SettingsView: View {
                     .padding(HubTheme.Space.x5)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .background(HubGlassBackground())
+            // Settings is a tool, not a showcase: opaque for readability (hig-extras).
+            // Glass stays in the Hub and editor, where it is Edison's brand.
+            .background(Color(nsColor: .windowBackgroundColor))
         }
         .frame(width: 960, height: 720)
         .onAppear {
+            if selectedPane == nil {
+                selectedPane = SettingsPane(rawValue: lastPaneRaw) ?? .general
+            }
             editableSettings = appState.settings
             editableShortcuts = appState.shortcutStore.current
             appState.refreshPermissionStatuses()
             refreshStorageUsage()
             isBootstrapping = false
+        }
+        .onChange(of: selectedPane) { _, newValue in
+            guard let newValue else { return }
+            lastPaneRaw = newValue.rawValue
         }
         .onChange(of: editableSettings) { _, newValue in
             guard !isBootstrapping else { return }
