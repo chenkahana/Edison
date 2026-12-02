@@ -55,7 +55,6 @@ struct HubView: View {
     @State private var showQuickLook = false
     @State private var quickLookFileURL: URL?
     @State private var hubOpenSequence = 0
-    @State private var showAccessibilityAlert = false
     /// Dismissing the banner hides it until Accessibility has been granted and lost again.
     @AppStorage("hub.accessibilityBannerDismissed") private var accessibilityBannerDismissed = false
     @State private var showsQuickPasteBadges = false
@@ -269,21 +268,7 @@ struct HubView: View {
         .onChange(of: items.map(\.id)) { _, _ in
             syncSelection()
         }
-        .onChange(of: appState.accessibilityDenied) { _, isDenied in
-            guard isDenied else { return }
-            showAccessibilityAlert = true
-        }
         .onMoveCommand(perform: handleMoveCommand)
-        .alert("Copied — Press ⌘V to Paste", isPresented: $showAccessibilityAlert) {
-            Button("OK", role: .cancel) {
-                appState.dismissHub()
-            }
-            Button("Open Accessibility Settings") {
-                appState.requestAccessibilityAccess()
-            }
-        } message: {
-            Text("The item is on the clipboard. To paste it for you, Edison needs Accessibility access: turn on Edison in Privacy & Security › Accessibility.")
-        }
     }
 
     private var mainContent: some View {
