@@ -886,6 +886,14 @@ final class AppState: ObservableObject {
     private func handleAccessibilityDeniedForPasteBack() {
         Log.permissions.info("Accessibility not granted; paste-back unavailable")
         accessibilityDenied = true
+        // Craft rule 13: this is a status with an optional fix, not a decision, so it is a
+        // banner, not a modal alert that blocks whatever the hotkey interrupted.
+        messageHUD.show(
+            message: "Copied — press ⌘V to paste. To paste for you, Edison needs Accessibility access.",
+            actions: [HubMessageBanner.Action(title: "Open Accessibility Settings") { [weak self] in
+                self?.requestAccessibilityAccess()
+            }]
+        )
     }
 
     private func makePasteBackCoordinator() -> PasteBackCoordinator {
