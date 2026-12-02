@@ -55,7 +55,7 @@ struct SettingsDecodingTests {
         let suite = "SettingsDecodingTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        defaults.set(legacyBlob(), forKey: "edison.settings.v1")
+        defaults.set(try legacyBlob(), forKey: "edison.settings.v1")
 
         let store = SettingsStore(defaults: defaults)
         #expect(store.current.privacy.historyLimit == 42)
