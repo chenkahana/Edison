@@ -108,3 +108,76 @@ extension AppSettings {
             ?? defaults.intelligence
     }
 }
+// MARK: - Tolerant decoding
+
+/* Every section decodes field by field, falling back to that field's default. Synthesized
+   Codable requires every non-optional key to be present, so a build that adds a stored
+   property (say `IntelligenceSettings.isEnabled` in #82, `showMagnifierAndDimensions` in
+   #25) made every older saved blob fail to decode, and SettingsStore silently returned
+   `.default`: the user's settings never loaded. `decodeIfPresent` only covers a missing
+   section, not a new field inside an existing one. */
+
+private extension KeyedDecodingContainer {
+    func decode<T: Decodable>(_: T.Type, forKey key: Key, default defaultValue: T) -> T {
+        (try? decodeIfPresent(T.self, forKey: key)) ?? defaultValue
+    }
+}
+
+extension AnnotationStyleSettings {
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = AnnotationStyleSettings.default
+        color = container.decode(CodableColor.self, forKey: .color, default: defaults.color)
+        lineWidth = container.decode(Double.self, forKey: .lineWidth, default: defaults.lineWidth)
+        fontSize = container.decode(Double.self, forKey: .fontSize, default: defaults.fontSize)
+        blurRadius = container.decode(Double.self, forKey: .blurRadius, default: defaults.blurRadius)
+    }
+}
+
+extension GeneralSettings {
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = GeneralSettings()
+        launchAtLogin = container.decode(Bool.self, forKey: .launchAtLogin, default: defaults.launchAtLogin)
+    }
+}
+
+extension CaptureSettings {
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = CaptureSettings()
+        openEditorAfterCapture = container.decode(Bool.self, forKey: .openEditorAfterCapture, default: defaults.openEditorAfterCapture)
+        rememberLastArea = container.decode(Bool.self, forKey: .rememberLastArea, default: defaults.rememberLastArea)
+        showMagnifierAndDimensions = container.decode(Bool.self, forKey: .showMagnifierAndDimensions, default: defaults.showMagnifierAndDimensions)
+        defaultResult = container.decode(CaptureDefaultResult.self, forKey: .defaultResult, default: defaults.defaultResult)
+        defaultSaveFolderPath = try container.decodeIfPresent(String.self, forKey: .defaultSaveFolderPath)
+        filenameTemplate = container.decode(String.self, forKey: .filenameTemplate, default: defaults.filenameTemplate)
+    }
+}
+
+extension EditorSettings {
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = EditorSettings()
+        closeAfterCopySave = container.decode(Bool.self, forKey: .closeAfterCopySave, default: defaults.closeAfterCopySave)
+        rememberWindowSize = container.decode(Bool.self, forKey: .rememberWindowSize, default: defaults.rememberWindowSize)
+        defaultStyle = container.decode(AnnotationStyleSettings.self, forKey: .defaultStyle, default: defaults.defaultStyle)
+    }
+}
+
+extension PrivacySettings {
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = PrivacySettings()
+        historyLimit = container.decode(Int.self, forKey: .historyLimit, default: defaults.historyLimit)
+        retentionDays = try container.decodeIfPresent(Int.self, forKey: .retentionDays)
+    }
+}
+
+extension IntelligenceSettings {
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = IntelligenceSettings()
+        isEnabled = container.decode(Bool.self, forKey: .isEnabled, default: defaults.isEnabled)
+    }
+}
