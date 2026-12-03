@@ -749,7 +749,7 @@ final class AppState: ObservableObject {
             let panel = NSSavePanel()
             panel.canCreateDirectories = true
             panel.allowedContentTypes = [.png]
-            panel.nameFieldStringValue = "\(settings.defaultFileName()).png"
+            panel.nameFieldStringValue = PNGFileName.make(from: settings.defaultFileName())
             if let defaultSaveFolderPath = settings.capture.defaultSaveFolderPath {
                 panel.directoryURL = URL(fileURLWithPath: defaultSaveFolderPath, isDirectory: true)
             }

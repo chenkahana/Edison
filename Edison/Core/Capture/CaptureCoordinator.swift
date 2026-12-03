@@ -236,9 +236,11 @@ final class CaptureCoordinator: ObservableObject {
         if let existingItemID,
            let index = items.firstIndex(where: { $0.id == existingItemID }) {
             let oldItem = items[index]
+            // The new image reuses this item's id, so its files have the same names. Deleting the old
+            // paths after writing would delete the new files (and the clipboard's copy of them).
             if case let .image(oldImage) = oldItem.payload {
-                imageStore.delete(relativePath: oldImage.imagePath)
-                imageStore.delete(relativePath: oldImage.thumbnailPath)
+                if oldImage.imagePath != prepared.imagePath { imageStore.delete(relativePath: oldImage.imagePath) }
+                if oldImage.thumbnailPath != prepared.thumbnailPath { imageStore.delete(relativePath: oldImage.thumbnailPath) }
             }
 
             var updated = items
