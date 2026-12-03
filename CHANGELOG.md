@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.4 — 2026-12-03
+
+### Capture
+- Save… in the screenshot editor opens the save panel and writes the PNG. Before, it did nothing: Edison could only
+  read files you pick, not write them, so macOS refused to show the panel. Export… in the Hub and Export Diagnostics
+  in Settings failed the same way and work again.
+
 ## 2.2.3 — 2026-12-02
 
 ### Capture
