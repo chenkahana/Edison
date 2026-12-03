@@ -159,8 +159,8 @@ private final class CaptureThumbnailView: NSView, NSDraggingSource {
     private func beginDragOut(with event: NSEvent) {
         let item = NSPasteboardItem()
         item.setData(pngData, forType: .png)
-        let name = fileName.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: ".")
-        if let url = try? TemporaryFiles.url(in: .dragOut, subfolder: UUID().uuidString, fileName: name + ".png"),
+        let name = PNGFileName.make(from: fileName)
+        if let url = try? TemporaryFiles.url(in: .dragOut, subfolder: UUID().uuidString, fileName: name),
            (try? pngData.write(to: url, options: .atomic)) != nil {
             item.setString(url.absoluteString, forType: .fileURL)
         }

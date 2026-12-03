@@ -926,10 +926,7 @@ private struct EditorSessionView: View {
     /// Renders and writes the PNG only once the drag actually needs it, not when it starts.
     private func makeDragItemProvider() -> NSItemProvider {
         let session = session
-        let baseName = session.draft.fileNameHint
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: ".")
-        let fileName = (baseName.isEmpty ? "Edison Screenshot" : baseName) + ".png"
+        let fileName = PNGFileName.make(from: session.draft.fileNameHint)
         let sessionID = session.id
 
         let provider = NSItemProvider()
