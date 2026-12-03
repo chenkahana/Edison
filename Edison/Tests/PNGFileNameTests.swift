@@ -20,4 +20,10 @@ final class PNGFileNameTests: XCTestCase {
         XCTAssertEqual(PNGFileName.make(from: "  "), "Edison Screenshot.png")
         XCTAssertEqual(PNGFileName.make(from: ".png"), "Edison Screenshot.png")
     }
+
+    func testSuggestedDragNameHasNoExtension() {
+        XCTAssertEqual(PNGFileName.stem(from: "Edison Screenshot 2026-12-03 13.13.50"), "Edison Screenshot 2026-12-03 13.13.50")
+        XCTAssertEqual(PNGFileName.stem(from: "Shot.png"), "Shot")
+        XCTAssertEqual(PNGFileName.stem(from: "  "), "Edison Screenshot")
+    }
 }

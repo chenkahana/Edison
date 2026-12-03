@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.6 — 2026-12-03
+
+### Screenshot editor
+- Dragging a screenshot out of the editor drops "Edison Screenshot ….png", not "….png.png". The drag offered a name
+  that already ended in .png, and Finder added the extension again.
+
 ## 2.2.4 — 2026-12-03
 
 ### Capture
