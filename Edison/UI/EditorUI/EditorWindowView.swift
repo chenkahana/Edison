@@ -930,7 +930,7 @@ private struct EditorSessionView: View {
         let sessionID = session.id
 
         let provider = NSItemProvider()
-        provider.suggestedName = fileName
+        provider.suggestedName = PNGFileName.stem(from: session.draft.fileNameHint)
         provider.registerFileRepresentation(forTypeIdentifier: UTType.png.identifier, fileOptions: [], visibility: .all) { completion in
             Task { @MainActor in
                 do {
