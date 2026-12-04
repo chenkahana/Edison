@@ -20,3 +20,5 @@
 - [ ] Nothing new is logged, stored or sent that could contain clipboard or screenshot content
 - [ ] VoiceOver labels, keyboard access, Reduce Transparency and Reduce Motion handled for new UI
 - [ ] User-visible changes add a new top `## X.Y.Z — YYYY-MM-DD` section to CHANGELOG.md (merging releases it)
+- [ ] Screenshots or a recording for UI changes, with what was device-checked vs simulator-only
+- [ ] Replied to each AI review comment (fixed, or reason given)
