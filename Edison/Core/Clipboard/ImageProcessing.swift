@@ -23,20 +23,38 @@ enum ImageProcessing {
     }
 }
 
-private extension NSImage {
+extension NSImage {
+    /// Scales so the longest side is at most `maxDimension` pixels (not points: `lockFocus` draws at the screen's
+    /// backing scale, which stored a 2880x1800 capture as 4400x2750 on a Retina Mac).
     nonisolated func resized(maxDimension: CGFloat) -> NSImage {
-        let size = self.size
-        let longest = max(size.width, size.height)
+        let pixels = pixelSize
+        let longest = max(pixels.width, pixels.height)
         guard longest > maxDimension, longest > 0 else { return self }
 
         let ratio = maxDimension / longest
-        let targetSize = NSSize(width: size.width * ratio, height: size.height * ratio)
-        let output = NSImage(size: targetSize)
+        let width = max(1, Int((pixels.width * ratio).rounded())), height = max(1, Int((pixels.height * ratio).rounded()))
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ), let context = NSGraphicsContext(bitmapImageRep: rep) else { return self }
+        rep.size = NSSize(width: width, height: height)
 
-        output.lockFocus()
-        draw(in: NSRect(origin: .zero, size: targetSize), from: .zero, operation: .copy, fraction: 1)
-        output.unlockFocus()
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        context.imageInterpolation = .high
+        draw(in: NSRect(x: 0, y: 0, width: width, height: height), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+
+        let output = NSImage(size: rep.size)
+        output.addRepresentation(rep)
         return output
+    }
+
+    /// The image's size in pixels: its largest representation, or its size in points when it has none.
+    nonisolated var pixelSize: NSSize {
+        let reps = representations.filter { $0.pixelsWide > 0 && $0.pixelsHigh > 0 }
+        guard let best = reps.max(by: { $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh }) else { return size }
+        return NSSize(width: best.pixelsWide, height: best.pixelsHigh)
     }
 
     nonisolated func pngData() -> Data? {
