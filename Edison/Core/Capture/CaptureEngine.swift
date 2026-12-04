@@ -805,6 +805,13 @@ private final class RegionSelectionSession: NSObject {
         createOverlayWindows()
         startEventTracking()
         updateHoverState()
+        // Activation can land a moment after the windows are ordered in; make the first overlay key once it has,
+        // so the first Esc or Space reaches this session (#116).
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let first = windows.first, !first.isKeyWindow else { return }
+            NSApp.activate(ignoringOtherApps: true)
+            first.makeKeyAndOrderFront(nil)
+        }
     }
 
     deinit {
@@ -817,7 +824,7 @@ private final class RegionSelectionSession: NSObject {
 
     private func createOverlayWindows() {
         for screen in NSScreen.screens {
-            let window = NSWindow(
+            let window = CaptureOverlayWindow(
                 contentRect: screen.frame,
                 styleMask: .borderless,
                 backing: .buffered,
@@ -1342,4 +1349,12 @@ private extension CGRect {
     var mid: CGPoint {
         CGPoint(x: midX, y: midY)
     }
+}
+
+
+/// A borderless window is never key unless it says so; the capture overlay has to be, or the first key press goes
+/// to whichever app was in front (#116).
+final class CaptureOverlayWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
 }
