@@ -44,6 +44,18 @@ final class AppState: ObservableObject {
     // MARK: - Public API that delegates to ClipboardCoordinator
 
     var historyItems: [ClipboardItem] { clipboardCoordinator.historyItems }
+    /// An explicit local-file import must not disturb the pasteboard or replace an existing history item's ID.
+    func addFileReferenceToHistory(_ file: URL) -> HubFileImportOutcome {
+        guard let url = HubFileImportOutcome.localReference(file), !url.hasDirectoryPath else { return .rejected }
+        if historyItems.contains(where: { item in
+            guard case .fileURL(let stored) = item.payload else { return false }
+            return stored.standardizedFileURL.path == url.path
+        }) { return .duplicate }
+        let item = ClipboardItem(payload: .fileURL(url))
+        clipboardCoordinator.addToHistory(item, source: .internalAction)
+        return historyItems.contains(where: { $0.id == item.id }) ? .added : .rejected
+    }
+
     var deletedItemForUndo: ClipboardItem? { clipboardCoordinator.deletedItemForUndo }
     var showDeleteUndoToast: Bool { clipboardCoordinator.showDeleteUndoToast }
     func itemsAtRisk(historyLimit: Int, retentionDays: Int?) -> Int {

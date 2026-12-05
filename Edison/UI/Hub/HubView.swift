@@ -48,6 +48,7 @@ struct HubView: View {
     // preference (Shelf vs. List vs. Grid, All vs. Favorites), not per-session search state.
     @AppStorage("hub.filter") private var filter: HubFilter = .all
     @AppStorage("hub.layoutMode") private var layoutMode: HubLayoutMode = .rail
+    @StateObject private var fileImports = HubFileImportSession()
     @State private var selectedItemID: UUID?
     @State private var showNewCollectionAlert = false
     @State private var contentWidth: CGFloat = 0
@@ -279,6 +280,7 @@ struct HubView: View {
                 showNewCollectionAlert: $showNewCollectionAlert,
                 focusedField: $focusedField,
                 resultCount: items.count,
+                fileImports: fileImports,
                 onConfirm: { pasteSelectedItem(mode: $0) },
                 onMove: handleMoveCommand,
                 onCancel: cancelOrClose
@@ -292,7 +294,14 @@ struct HubView: View {
             }
 
             if items.isEmpty {
-                emptyState
+                if layoutMode == .rail {
+                    HStack(alignment: .top, spacing: HubTheme.Space.x2) {
+                        HubFileDropPill(session: fileImports, target: .shelf, add: appState.addFileReferenceToHistory)
+                        emptyState
+                    }
+                } else {
+                    emptyState
+                }
             } else {
                 contentColumn
                     .environment(\.hubSearchTerms, searchTerms)
@@ -341,6 +350,8 @@ struct HubView: View {
                 switch layoutMode {
                 case .rail:
                     HubShelfView(
+                        fileImports: fileImports,
+                        addFile: appState.addFileReferenceToHistory,
                         items: items,
                         selectedItem: selectedItem,
                         focusedField: $focusedField,
