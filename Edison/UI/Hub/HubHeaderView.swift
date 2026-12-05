@@ -8,6 +8,7 @@ struct HubHeaderView: View {
     @Binding var showNewCollectionAlert: Bool
     @FocusState.Binding var focusedField: HubFocusTarget?
     let resultCount: Int
+    let fileImports: HubFileImportSession
     let onConfirm: (ClipboardWriteMode) -> Void
     let onMove: (MoveCommandDirection) -> Void
     let onCancel: () -> Void
@@ -44,7 +45,10 @@ struct HubHeaderView: View {
                     filterControls
                 }
 
-                collectionControls
+                HStack(alignment: .center, spacing: HubTheme.Space.x2) {
+                    collectionControls
+                    fileDropPill
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -105,8 +109,13 @@ struct HubHeaderView: View {
         HStack(alignment: .center, spacing: HubTheme.Space.x2) {
             filterControls
             collectionControls
+            fileDropPill
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private var fileDropPill: some View {
+        HubFileDropPill(session: fileImports, target: .header, add: appState.addFileReferenceToHistory)
     }
 
     private var searchPill: some View {

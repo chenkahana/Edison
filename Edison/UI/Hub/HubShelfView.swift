@@ -1,10 +1,14 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 // MARK: - HubShelfView
 
 /// The horizontal-scrolling shelf layout (rail mode).
 struct HubShelfView: View {
+    let fileImports: HubFileImportSession
+    let addFile: (URL) -> HubFileImportOutcome
+    @State private var fileDropTargeted = false
     let items: [ClipboardItem]
     let selectedItem: ClipboardItem?
     @FocusState.Binding var focusedField: HubFocusTarget?
@@ -64,6 +68,9 @@ struct HubShelfView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipped()
+            .onDrop(of: [UTType.fileURL], isTargeted: $fileDropTargeted) {
+                fileImports.receive($0, at: .shelf, add: addFile)
+            }
             .onChange(of: selectedItem?.id) { _, newValue in
                 scrollToSelection(listProxy, newValue, false)
             }
@@ -72,6 +79,12 @@ struct HubShelfView: View {
             }
             .onAppear {
                 scrollToSelection(listProxy, selectedItem?.id, true)
+            }
+        }
+        .safeAreaInset(edge: .leading, spacing: HubTheme.Space.x2) {
+            VStack(alignment: .leading) {
+                HubFileDropPill(session: fileImports, target: .shelf, add: addFile, surfaceTargeted: fileDropTargeted)
+                Spacer(minLength: 0)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
