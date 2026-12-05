@@ -783,6 +783,9 @@ private final class RegionSelectionSession: NSObject {
     private var overlays: [SelectionOverlayView] = []
     private var eventMonitors: [Any] = []
     private let showMeasurements: Bool
+    #if EDISON_QA_ISOLATION
+    private var syntheticForegroundProbe = false
+    #endif
 
     private var dragState: AreaSelectionDragState?
     private var isSpaceHeld = false
@@ -833,7 +836,19 @@ private final class RegionSelectionSession: NSObject {
             )
             // With an explicit screen, the initializer offsets contentRect by that screen's origin,
             // which pushes overlays for non-primary displays off-screen. Set the global frame directly.
+            #if EDISON_QA_ISOLATION
+            if syntheticForegroundProbe {
+                let testFrame = NSRect(
+                    x: screen.visibleFrame.midX - 100, y: screen.visibleFrame.midY - 50,
+                    width: 200, height: 100
+                )
+                window.setFrame(testFrame, display: false)
+            } else {
+                window.setFrame(screen.frame, display: false)
+            }
+            #else
             window.setFrame(screen.frame, display: false)
+            #endif
             window.level = .screenSaver
             window.backgroundColor = .clear
             window.isOpaque = false
@@ -841,7 +856,11 @@ private final class RegionSelectionSession: NSObject {
             window.ignoresMouseEvents = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
+            #if EDISON_QA_ISOLATION
+            let frozen = syntheticForegroundProbe ? nil : displaySnapshot(for: screen)
+            #else
             let frozen = displaySnapshot(for: screen)
+            #endif
             if let frozen {
                 frozenFrames[frozen.displayID] = frozen.image
             }
@@ -857,6 +876,9 @@ private final class RegionSelectionSession: NSObject {
 
             windows.append(window)
             overlays.append(overlay)
+            #if EDISON_QA_ISOLATION
+            if syntheticForegroundProbe { break }
+            #endif
         }
     }
 
@@ -878,7 +900,7 @@ private final class RegionSelectionSession: NSObject {
     // Both closures capture [weak self], so they do not extend the session's lifetime
     // and are safe if called after the session is gone.
     private func startEventTracking() {
-        let localMask: NSEvent.EventTypeMask = [
+        let captureMask: NSEvent.EventTypeMask = [
             .leftMouseDown,
             .leftMouseDragged,
             .leftMouseUp,
@@ -887,6 +909,11 @@ private final class RegionSelectionSession: NSObject {
             .flagsChanged,
             .mouseMoved
         ]
+        #if EDISON_QA_ISOLATION
+        let localMask: NSEvent.EventTypeMask = syntheticForegroundProbe ? [.keyDown] : captureMask
+        #else
+        let localMask = captureMask
+        #endif
         if let local = NSEvent.addLocalMonitorForEvents(matching: localMask, handler: { [weak self] event in
             guard let self else { return event }
             return handle(event)
@@ -894,6 +921,9 @@ private final class RegionSelectionSession: NSObject {
             eventMonitors.append(local)
         }
 
+        #if EDISON_QA_ISOLATION
+        if syntheticForegroundProbe { return }
+        #endif
         if let global = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved, handler: { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.updateHoverState()
@@ -1001,6 +1031,35 @@ private final class RegionSelectionSession: NSObject {
     #if EDISON_QA_ISOLATION
     /// Exercise the real key handler without capturing a display, opening windows, or posting
     /// input into the current graphical session. This cannot prove external first-key delivery.
+    static func qaForegroundKey(_ keyCode: UInt16, characters: String) async -> Bool {
+        let session = RegionSelectionSession(showMeasurements: false)
+        session.syntheticForegroundProbe = true
+        var cancelled = false
+        session.begin(initialMode: .area) { result in
+            if case .cancelled = result { cancelled = true }
+        }
+        defer {
+            if !session.windows.isEmpty { session.finish(with: .cancelled) }
+        }
+        for _ in 0..<40 {
+            if NSApp.isActive, session.windows.first?.isKeyWindow == true { break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard NSApp.isActive, let window = session.windows.first, window.isKeyWindow else {
+            print("EDI47 foreground preflight: active=\(NSApp.isActive) key=\(session.windows.first?.isKeyWindow == true)")
+            return false
+        }
+        guard let event = NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                windowNumber: window.windowNumber, context: nil,
+                characters: characters, charactersIgnoringModifiers: characters,
+                isARepeat: false, keyCode: keyCode
+              ) else { return false }
+        // AppKit's actual sendEvent path runs local monitors. No event is posted to other apps.
+        NSApp.sendEvent(event)
+        return keyCode == 53 ? cancelled && session.windows.isEmpty : session.mode == .window && !cancelled
+    }
+
     static func qaProbeFirstKey(_ keyCode: UInt16, characters: String) -> Bool {
         let session = RegionSelectionSession(showMeasurements: false)
         var cancelled = false
@@ -1018,7 +1077,7 @@ private final class RegionSelectionSession: NSObject {
 
     private func updateHoverState() {
         #if EDISON_QA_ISOLATION
-        if overlays.isEmpty { return }
+        if syntheticForegroundProbe || overlays.isEmpty { return }
         #endif
         let mouseLocation = NSEvent.mouseLocation
         // CGWindowListCopyWindowInfo scans every on-screen window, so only call it in window
@@ -1108,7 +1167,7 @@ private final class RegionSelectionSession: NSObject {
         eventMonitors.removeAll()
 
         #if EDISON_QA_ISOLATION
-        let shouldResetCursor = !windows.isEmpty
+        let shouldResetCursor = !syntheticForegroundProbe && !windows.isEmpty
         #endif
         windows.forEach { $0.orderOut(nil) }
         windows.removeAll()
@@ -1388,6 +1447,12 @@ final class CaptureOverlayWindow: NSWindow {
 }
 
 #if EDISON_QA_ISOLATION
+@MainActor
+func probeIsolatedForegroundCaptureKey(_ keyCode: UInt16, characters: String) async -> Bool {
+    precondition(IsolatedQA.container != nil)
+    return await RegionSelectionSession.qaForegroundKey(keyCode, characters: characters)
+}
+
 @MainActor
 func probeIsolatedCaptureFirstKey(_ keyCode: UInt16, characters: String) -> Bool {
     precondition(IsolatedQA.container != nil)

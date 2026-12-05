@@ -22,6 +22,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appState.windowRouter = windowRouter
         windowRouter.setOpenHubAction { [weak self] in self?.makeHubWindow() }
         windowRouter.setOpenEditorAction { [weak self] in self?.makeEditorWindow() }
+        #if EDISON_QA_ISOLATION
+        if let helperPath = ProcessInfo.processInfo.environment["EDISON_QA_FOREGROUND_HELPER"] {
+            Task { @MainActor in
+                await IsolatedForegroundQA.run(helperURL: URL(fileURLWithPath: helperPath))
+            }
+            return
+        }
+        #endif
         // No onboarding/defaults writes, global shortcuts, or status-item actions in this test build.
         guard !IsolatedQA.isEnabled else { return }
         showFirstRunIfNeeded()
