@@ -8,6 +8,7 @@ private struct HistorySnapshot: Codable {
 
 final class HistoryStore {
     static let storageDirectory: URL = {
+        if let isolated = IsolatedQA.container { return isolated }
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
         let folder = appSupport.appendingPathComponent("Edison", isDirectory: true)

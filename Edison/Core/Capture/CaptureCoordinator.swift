@@ -264,7 +264,7 @@ final class CaptureCoordinator: ObservableObject {
 
     private func writeImageDataToClipboard(_ data: Data, payload: ClipboardPayload) {
         suppressClipboardPayload(payload)
-        let pasteboard = NSPasteboard.general
+        let pasteboard = IsolatedQA.pasteboard
         pasteboard.clearContents()
         _ = pasteboard.setData(data, forType: .png)
     }

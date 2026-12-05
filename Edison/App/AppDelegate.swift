@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appState.windowRouter = windowRouter
         windowRouter.setOpenHubAction { [weak self] in self?.makeHubWindow() }
         windowRouter.setOpenEditorAction { [weak self] in self?.makeEditorWindow() }
+        // No onboarding/defaults writes, global shortcuts, or status-item actions in this test build.
+        guard !IsolatedQA.isEnabled else { return }
         showFirstRunIfNeeded()
         statusController = StatusBarController(
             actions: .init(
@@ -186,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard !flag else { return false }
+        guard !IsolatedQA.isEnabled, !flag else { return false }
         windowRouter.openHub()
         return true
     }

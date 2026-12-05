@@ -112,8 +112,8 @@ final class AppState: ObservableObject {
 
     // MARK: - Services
 
-    let shortcutStore = ShortcutStore()
-    let settingsStore = SettingsStore()
+    let shortcutStore = ShortcutStore(defaults: IsolatedQA.defaults)
+    let settingsStore = SettingsStore(defaults: IsolatedQA.defaults)
     let hotKeyCenter = HotKeyCenter.shared
     let captureEngine = CaptureEngine()  // retained here for requestScreenRecordingAccess
 
@@ -162,7 +162,7 @@ final class AppState: ObservableObject {
         accessibilitySettingsOpener: (() -> Void)? = nil,
         screenRecordingSettingsOpener: (() -> Void)? = nil
     ) {
-        self.enableRuntimeServices = enableRuntimeServices
+        self.enableRuntimeServices = enableRuntimeServices && !IsolatedQA.isEnabled
         self.historyStore = historyStore
         self.frontmostApplicationProvider = frontmostApplicationProvider
         self.pasteBackCoordinatorOverride = pasteBackCoordinatorOverride
@@ -204,7 +204,7 @@ final class AppState: ObservableObject {
 
         // All stored properties are now initialized — `self` is safe to use.
 
-        refreshLaunchAtLoginStatus()
+        if !IsolatedQA.isEnabled { refreshLaunchAtLoginStatus() }
 
         // Wire clipboard coordinator callbacks.
         coordinator.historyLimit = { [weak self] in
@@ -313,7 +313,7 @@ final class AppState: ObservableObject {
                 self?.findRelatedItems(for: query)
             }
 
-        guard enableRuntimeServices else { return }
+        guard self.enableRuntimeServices else { return }
 
         historyStore.loadAsync { [weak self] loadedItems, loadedCollections in
             Task { @MainActor in
@@ -731,6 +731,16 @@ final class AppState: ObservableObject {
         }
         captureCoordinator.openEditor(for: lastScreenshotSession.duplicateForEditing())
     }
+
+    #if EDISON_QA_ISOLATION
+    /// Feed a generated image into the editor's normal commit pipeline without screen capture.
+    func qaOpenSyntheticImage(_ png: Data) {
+        precondition(IsolatedQA.container != nil)
+        captureCoordinator.openEditor(for: ScreenshotSession(
+            draft: ScreenshotDraft(baseImageData: png, fileNameHint: "Isolated QA")
+        ))
+    }
+    #endif
 
     func keepActiveScreenshot() {
         guard let activeScreenshotSession else { return }

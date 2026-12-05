@@ -19,7 +19,7 @@ final class ClipboardMonitor {
     private let processingQueue = DispatchQueue(label: "edison.clipboard.processing", qos: .utility)
 
     init(
-        pasteboard: NSPasteboard = .general,
+        pasteboard: NSPasteboard = IsolatedQA.pasteboard,
         representationStore: ClipboardRepresentationStore = .shared,
         sourceApplicationProvider: (() -> ClipboardSourceApplication?)? = nil
     ) {

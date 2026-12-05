@@ -68,7 +68,7 @@ final class ClipboardCoordinator: ObservableObject {
         self.clipboardMonitor = clipboardMonitor
         self.representationStore = representationStore ?? .shared
         self.vectorStore = vectorStore ?? .shared
-        self.pasteboard = pasteboard ?? .general
+        self.pasteboard = pasteboard ?? IsolatedQA.pasteboard
     }
 
     // MARK: - Clipboard monitor lifecycle

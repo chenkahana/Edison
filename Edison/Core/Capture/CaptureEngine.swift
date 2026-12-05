@@ -998,7 +998,28 @@ private final class RegionSelectionSession: NSObject {
         }
     }
 
+    #if EDISON_QA_ISOLATION
+    /// Exercise the real key handler without capturing a display, opening windows, or posting
+    /// input into the current graphical session. This cannot prove external first-key delivery.
+    static func qaProbeFirstKey(_ keyCode: UInt16, characters: String) -> Bool {
+        let session = RegionSelectionSession(showMeasurements: false)
+        var cancelled = false
+        session.completion = { result in
+            if case .cancelled = result { cancelled = true }
+        }
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters,
+            isARepeat: false, keyCode: keyCode
+        ), session.handle(event) == nil else { return false }
+        return keyCode == 53 ? cancelled : session.mode == .window && !cancelled
+    }
+    #endif
+
     private func updateHoverState() {
+        #if EDISON_QA_ISOLATION
+        if overlays.isEmpty { return }
+        #endif
         let mouseLocation = NSEvent.mouseLocation
         // CGWindowListCopyWindowInfo scans every on-screen window, so only call it in window
         // mode, where the result is actually shown — area mode discarded it every move anyway.
@@ -1086,10 +1107,17 @@ private final class RegionSelectionSession: NSObject {
         eventMonitors.forEach { NSEvent.removeMonitor($0) }
         eventMonitors.removeAll()
 
+        #if EDISON_QA_ISOLATION
+        let shouldResetCursor = !windows.isEmpty
+        #endif
         windows.forEach { $0.orderOut(nil) }
         windows.removeAll()
         overlays.removeAll()
+        #if EDISON_QA_ISOLATION
+        if shouldResetCursor { NSCursor.arrow.set() }
+        #else
         NSCursor.arrow.set()
+        #endif
 
         completion?(result)
         completion = nil
@@ -1358,3 +1386,11 @@ final class CaptureOverlayWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 }
+
+#if EDISON_QA_ISOLATION
+@MainActor
+func probeIsolatedCaptureFirstKey(_ keyCode: UInt16, characters: String) -> Bool {
+    precondition(IsolatedQA.container != nil)
+    return RegionSelectionSession.qaProbeFirstKey(keyCode, characters: characters)
+}
+#endif

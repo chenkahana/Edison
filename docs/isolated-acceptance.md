@@ -1,0 +1,8 @@
+# Isolated Edison acceptance
+
+On macOS, run `scripts/run-isolated-acceptance.sh` from this checkout. It builds an explicitly marked QA configuration with SwiftPM and runs only the isolated tests. It creates and deletes a private temporary container. The QA flag is not added to any normal build configuration; the environment variable alone cannot enable it.
+
+The QA build fails closed without the private temporary root, uses a uniquely named AppKit pasteboard and separate preferences, stores history, images, rich representations, vectors and temporary previews beneath the supplied root, and disables normal app startup services (hotkeys, history monitoring, onboarding and status menu). Do not run the unfiltered tests with the fixture script: other tests predate this isolation contract. The script does not launch, activate or quit the installed app and never uses the general pasteboard.
+
+- **EDI-46:** use the editor model's real Keep, Copy, history reopen and clipboard replay paths on a generated 1536 × 1024 annotated image. One case verifies Keep does not change a private pasteboard sentinel; a fresh session verifies Copy then Keep leaves one on-disk record. Compare actual decoded pixels across the editor Copy, reopened data and history replay.
+- **EDI-47 / GitHub #116:** verify the real overlay class allows key focus and the real selection handler consumes the first synthetic Esc and Space. This does not exercise activation from another foreground app or Screen Recording. That manual check still needs a disposable GUI session. The clipboard assertions here also do not constitute testing the original signed release DMG.

@@ -10,7 +10,7 @@ enum TemporaryFiles {
         case dragOut = "DragOut"
     }
 
-    static let rootDirectory = FileManager.default.temporaryDirectory
+    static let rootDirectory = (IsolatedQA.container ?? FileManager.default.temporaryDirectory)
         .appendingPathComponent("Edison", isDirectory: true)
 
     /// A file URL inside `area`, with its folder created and readable only by the current user.
