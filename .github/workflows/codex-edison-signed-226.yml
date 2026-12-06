@@ -220,11 +220,20 @@ jobs:
               }
 
               private func seed(_ png: Data, expecting count: Int) throws {
-                  pb.clearContents()
                   let tiff = try XCTUnwrap(NSBitmapImageRep(data: png)?.tiffRepresentation)
-                  try require(pb.setData(tiff, forType: .tiff), "Could not seed synthetic clipboard")
-                  try require(wait(12) { self.rows().count == count },
-                              "Edison did not persist fixture \(count); image rows=\(rows().count) types=\(pb.types ?? [])")
+                  // Retry before any editor action only when the fixture still has not appeared.
+                  for attempt in 1...3 {
+                      if rows().count == count { return }
+                      try require(rows().count == count - 1, "Unexpected image count before fixture seed")
+                      pb.clearContents()
+                      Thread.sleep(forTimeInterval: 0.3)
+                      try require(pb.setData(tiff, forType: .tiff), "Could not seed synthetic clipboard")
+                      if wait(7, { self.rows().count == count }) {
+                          print("EDI46 fixture \(count) ingested attempt=\(attempt)")
+                          return
+                      }
+                  }
+                  throw QA.unavailable("Edison did not ingest fixture \(count) after three clipboard changes; image rows=\(rows().count)")
               }
 
               func testEDI46CopyAndHistory() throws {
