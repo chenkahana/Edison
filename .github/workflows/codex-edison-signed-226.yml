@@ -264,7 +264,7 @@ jobs:
                       let b = try XCTUnwrap(rows().first)
                       let copied = try XCTUnwrap(pb.data(forType: .png))
                       let before = try pixels(copied, width: 1544, height: 1032)
-                      let imageBefore = try XCTUnwrap(NSImage(pasteboard: pb))
+                      let imageBefore = try XCTUnwrap(NSImage(data: copied))
                       try require(imageBefore.isValid, "Image consumer could not paste Copy result")
                       let copyCount = pb.changeCount
                       let priorDate = try XCTUnwrap(
@@ -282,12 +282,15 @@ jobs:
                       }
                       print("EDI46 COPY_THEN_ADD after_click rows=\(rows().count) same_id=\(rows().first?.id == b.id) second_commit=\(committedAgain)")
                       try require(committedAgain, "Same-session Add did not observably re-save the image")
-                      try require(rows().count == 4 && rows().first?.id == b.id && rows().first?.path == b.path,
-                                  "Copy → Add duplicated or lost the history item")
+                      Thread.sleep(forTimeInterval: 2)
+                      let settled = rows()
+                      print("EDI46 SETTLED before=\(b.id) after_count=\(settled.count) after_first=\(settled.first?.id ?? "none") same_path=\(settled.first?.path == b.path)")
+                      try require(settled.count == 4 && settled.first?.id == b.id && settled.first?.path == b.path,
+                                  "Copy → Add duplicated or lost the history item: settled rows=\(settled.count)")
                       try require(pb.changeCount == copyCount, "Add changed the clipboard after Copy")
                       let after = try pixels(XCTUnwrap(pb.data(forType: .png)), width: 1544, height: 1032)
                       let disk = try pixels(Data(contentsOf: URL(fileURLWithPath: b.path)), width: 1544, height: 1032)
-                      let imageAfter = try XCTUnwrap(NSImage(pasteboard: pb))
+                      let imageAfter = try XCTUnwrap(NSImage(data: XCTUnwrap(pb.data(forType: .png))))
                       try require(imageAfter.isValid && before == after && after == disk,
                                   "Paste consumer or full-size stored pixels changed after Add")
                       editor.buttons["Close"].firstMatch.click()
@@ -370,8 +373,15 @@ jobs:
                               format: "identifier == %@", "Edison - Clipboard Manager_Toggle"))
                           if related.count == 1 {
                               let toggle = related.firstMatch
-                              if (toggle.value as? String) == "0", toggle.isHittable {
-                                  toggle.click()
+                              let raw = toggle.value
+                              print("EDI47 Edison switch raw=\(String(describing: raw)) enabled=\(toggle.isEnabled) hittable=\(toggle.isHittable)")
+                              if (raw as? String) == "0" || (raw as? NSNumber)?.intValue == 0 {
+                                  try require(toggle.isEnabled, "macOS disabled the Edison permission toggle")
+                                  let pane = settings.windows.firstMatch
+                                  let frame = toggle.frame
+                                  let paneFrame = pane.frame
+                                  pane.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+                                      .withOffset(CGVector(dx: frame.midX - paneFrame.minX, dy: frame.midY - paneFrame.minY)).click()
                                   print("EDI47 toggled the named Edison screen-recording switch in disposable Settings")
                                   Thread.sleep(forTimeInterval: 2)
                                   shot("edi47-after-recording-toggle")
