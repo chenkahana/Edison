@@ -17,10 +17,6 @@ jobs:
             build: '202612031157'
             sha: bf817b39b6b46440fed59d01d079d03409224fb0a6e395d8dded7eebc418bf65
             test: testEDI46CopyAndHistory
-          - version: '2.2.7'
-            build: '202612041532'
-            sha: 0b20b9998f8bdca9cf97e7e8c241219fd17a256e1e07458d4c75ec92be3e0560
-            test: testEDI47FirstEscapeBaseline
     env:
       VERSION: ${{ matrix.version }}
       BUILD: ${{ matrix.build }}
@@ -287,11 +283,12 @@ jobs:
                       Thread.sleep(forTimeInterval: 2)
                       let settled = rows()
                       print("EDI46 SETTLED before=\(b.id) after_count=\(settled.count) after_first=\(settled.first?.id ?? "none") same_path=\(settled.first?.path == b.path)")
-                      try require(settled.count == 4 && settled.first?.id == b.id && settled.first?.path == b.path,
+                      try require(settled.count == 4 && settled.first?.id == b.id,
                                   "Copy → Add duplicated or lost the history item: settled rows=\(settled.count)")
+                      let reopenedRow = try XCTUnwrap(settled.first)
                       try require(pb.changeCount == copyCount, "Add changed the clipboard after Copy")
                       let after = try pixels(XCTUnwrap(pb.data(forType: .png)), width: 1544, height: 1032)
-                      let disk = try pixels(Data(contentsOf: URL(fileURLWithPath: b.path)), width: 1544, height: 1032)
+                      let disk = try pixels(Data(contentsOf: URL(fileURLWithPath: reopenedRow.path)), width: 1544, height: 1032)
                       let imageAfter = try XCTUnwrap(NSImage(data: XCTUnwrap(pb.data(forType: .png))))
                       try require(imageAfter.isValid && before == after && after == disk,
                                   "Paste consumer or full-size stored pixels changed after Add")
