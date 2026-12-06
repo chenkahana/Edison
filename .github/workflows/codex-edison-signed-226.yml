@@ -188,7 +188,8 @@ jobs:
 
               private func seed(_ png: Data, expecting count: Int) throws {
                   pb.clearContents()
-                  try require(pb.setData(png, forType: .png), "Could not seed synthetic clipboard")
+                  let tiff = try XCTUnwrap(NSBitmapImageRep(data: png)?.tiffRepresentation)
+                  try require(pb.setData(tiff, forType: .tiff), "Could not seed synthetic clipboard")
                   try require(wait(12) { self.rows().count == count }, "Edison did not persist fixture number \(count)")
               }
 
