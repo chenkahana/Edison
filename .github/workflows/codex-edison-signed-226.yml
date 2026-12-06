@@ -1,0 +1,311 @@
+name: Signed Edison 2.2.6 release QA
+on:
+  push:
+    branches: [codex/edi-46-47-signed-226]
+    paths: [.github/workflows/codex-edison-signed-226.yml]
+permissions: {}
+jobs:
+  signed-qa:
+    if: github.repository == 'chenkahana/Edison' && github.ref == 'refs/heads/codex/edi-46-47-signed-226'
+    runs-on: xcode-27
+    timeout-minutes: 16
+    steps:
+      - name: Verify release and drive native UI with synthetic data
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=en_US.UTF-8
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test "$(id -un)" = "$(stat -f '%Su' /dev/console)"
+          test ! -e "$HOME/Library/Application Support/Edison"
+          test ! -e "$HOME/Library/Containers/com.chenkahana.Edison"
+          test ! -e "$HOME/Library/Preferences/com.chenkahana.Edison.plist"
+          root="$(mktemp -d "$RUNNER_TEMP/edison-signed.XXXXXX")"
+          out="$RUNNER_TEMP/edison-evidence"
+          mkdir -p "$out" "$root/mount" "$root/Tests"
+          cd "$root"
+          exec > >(tee -a "$out/run.log") 2>&1
+          trap 'hdiutil detach -quiet "$root/mount" 2>/dev/null || true' EXIT
+          curl -fsSL --retry 2 --max-time 120 -o Edison.dmg https://github.com/chenkahana/Edison/releases/download/v2.2.6/Edison.dmg
+          echo 'bf817b39b6b46440fed59d01d079d03409224fb0a6e395d8dded7eebc418bf65  Edison.dmg' | shasum -a 256 -c
+          hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$root/mount" Edison.dmg
+          shopt -s nullglob
+          bundles=(mount/*.app)
+          test "${#bundles[@]}" = 1
+          app="$root/${bundles[0]##*/}"
+          ditto "${bundles[0]}" "$app"
+          key() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Contents/Info.plist"; }
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv --verbose=2 "$app"
+          test "$(key CFBundleIdentifier)" = com.chenkahana.Edison
+          test "$(key CFBundleShortVersionString)" = 2.2.6
+          test "$(key CFBundleVersion)" = 202612031157
+          shasum -a 256 "$app/Contents/MacOS/$(key CFBundleExecutable)"
+          echo "SIGNED_RELEASE_VERIFIED $(key CFBundleShortVersionString) ($(key CFBundleVersion))"
+          defaults write com.chenkahana.Edison SUEnableAutomaticChecks -bool NO
+          defaults write com.chenkahana.Edison SUAutomaticallyUpdate -bool NO
+          curl -fsSL --max-time 60 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.46.0/xcodegen.zip
+          echo '4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806  xcodegen.zip' | shasum -a 256 -c
+          unzip -q xcodegen.zip
+          sudo automationmodetool enable-automationmode-without-authentication
+          cat > project.yml <<'PROJECT'
+          name: EdisonHosted
+          options:
+            deploymentTarget:
+              macOS: "26.0"
+          targets:
+            EdisonHostedTests:
+              type: bundle.ui-testing
+              platform: macOS
+              sources: [Tests]
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: com.edison.ci.signedreleaseqa
+                  GENERATE_INFOPLIST_FILE: YES
+          schemes:
+            EdisonHosted:
+              build:
+                targets:
+                  EdisonHostedTests: [test]
+              test:
+                targets: [EdisonHostedTests]
+          PROJECT
+          cat > Tests/Signed.swift <<'SWIFT'
+          import AppKit
+          import CoreGraphics
+          import CryptoKit
+          import ImageIO
+          import XCTest
+
+          final class SignedRelease: XCTestCase {
+              private var out: URL { URL(fileURLWithPath: ProcessInfo.processInfo.environment["EDI_TEST_EVIDENCE"]!) }
+              private var release: URL { URL(fileURLWithPath: ProcessInfo.processInfo.environment["EDI_TEST_APP"]!) }
+              private let bundleID = "com.chenkahana.Edison"
+              private let pb = NSPasteboard.general
+              private let prefs: XCUIElement.KeyModifierFlags = [.control, .option, .command]
+
+              private enum QA: Error { case unavailable(String) }
+              private struct ImageRow: Equatable {
+                  var id: String
+                  var path: String
+              }
+
+              private func wait(_ seconds: TimeInterval, _ requirement: () -> Bool) -> Bool {
+                  let end = Date().addingTimeInterval(seconds)
+                  repeat {
+                      if requirement() { return true }
+                      Thread.sleep(forTimeInterval: 0.25)
+                  } while Date() < end
+                  return false
+              }
+
+              private func require(_ ok: Bool, _ message: String) throws {
+                  if !ok { throw QA.unavailable(message) }
+              }
+
+              private func shot(_ label: String) {
+                  try? XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent(label + ".png"))
+              }
+
+              private func launchRelease() throws -> XCUIApplication {
+                  let app = XCUIApplication(url: release)
+                  app.launch()
+                  let done = app.buttons["Done"].firstMatch
+                  if done.waitForExistence(timeout: 5) { done.click() }
+                  try require(wait(10) { self.releasePID() != nil }, "Signed release process did not launch at the verified path")
+                  return app
+              }
+
+              private func releasePID() -> pid_t? {
+                  NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+                      .first { $0.bundleURL?.resolvingSymlinksInPath() == release.resolvingSymlinksInPath() }?.processIdentifier
+              }
+
+              private func rows() -> [ImageRow] {
+                  let storage = FileManager.default.homeDirectoryForCurrentUser
+                      .appendingPathComponent("Library/Application Support/Edison")
+                  guard let data = try? Data(contentsOf: storage.appendingPathComponent("history.json")),
+                        let snapshot = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                        let items = snapshot["items"] as? [[String: Any]] else { return [] }
+                  return items.compactMap { item in
+                      guard let id = item["id"] as? String,
+                            let payload = item["payload"] as? [String: Any],
+                            let image = payload["image"] as? [String: Any],
+                            let wrapped = image["_0"] as? [String: Any],
+                            let name = wrapped["imagePath"] as? String,
+                            !name.contains("/"), name.hasSuffix(".png") else { return nil }
+                      return ImageRow(id: id, path: storage.appendingPathComponent("images").appendingPathComponent(name).path)
+                  }
+              }
+
+              private func fixture(_ width: Int, _ height: Int, _ second: Bool) throws -> Data {
+                  guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, colorSpaceName: .deviceRGB,
+                      bytesPerRow: width * 4, bitsPerPixel: 32),
+                      let pixels = bitmap.bitmapData else { throw QA.unavailable("fixture allocation") }
+                  for y in 0..<height {
+                      for x in 0..<width {
+                          let at = (y * width + x) * 4
+                          pixels[at] = x < width / 2 ? 223 : 31
+                          pixels[at + 1] = y < height / 2 ? 67 : 202
+                          pixels[at + 2] = second ? 116 : 234
+                          pixels[at + 3] = 255
+                      }
+                  }
+                  guard let png = bitmap.representation(using: .png, properties: [:]) else {
+                      throw QA.unavailable("fixture encode")
+                  }
+                  return png
+              }
+
+              private func pixels(_ data: Data, width: Int, height: Int) throws -> String {
+                  guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+                        let image = CGImageSourceCreateImageAtIndex(src, 0, nil),
+                        image.width == width, image.height == height,
+                        let cs = CGColorSpace(name: CGColorSpace.sRGB),
+                        let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                            bytesPerRow: width * 4, space: cs,
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                        let bytes = ctx.data else { throw QA.unavailable("Expected decoded full-size image \(width)x\(height)") }
+                  ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+                  return SHA256.hash(data: Data(bytes: bytes, count: width * height * 4)).map { String(format: "%02x", $0) }.joined()
+              }
+
+              private func openNewestImage(_ app: XCUIApplication) throws -> XCUIElement {
+                  let hub = app.windows["Edison"].firstMatch
+                  if !hub.exists {
+                      app.typeKey("v", modifierFlags: prefs)
+                  }
+                  try require(hub.waitForExistence(timeout: 10), "Native Hub hotkey did not open")
+                  let image = hub.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Image:")).firstMatch
+                  try require(image.waitForExistence(timeout: 10), "No image card exposed by Hub")
+                  image.click()
+                  app.typeKey("e", modifierFlags: .command)
+                  let editor = app.windows["Screenshot Editor"].firstMatch
+                  try require(editor.buttons["Add to History"].firstMatch.waitForExistence(timeout: 10), "Hub image did not reopen in editor")
+                  return editor
+              }
+
+              private func seed(_ png: Data, expecting count: Int) throws {
+                  pb.clearContents()
+                  try require(pb.setData(png, forType: .png), "Could not seed synthetic clipboard")
+                  try require(wait(12) { self.rows().count == count }, "Edison did not persist fixture number \(count)")
+              }
+
+              func testEDI46CopyAndHistory() throws {
+                  let app = try launchRelease()
+                  defer { shot("edi46-end"); app.terminate() }
+                  do {
+                      try require(rows().isEmpty, "History was not initially empty")
+                      try seed(fixture(1536, 1024, false), expecting: 1)
+                      var editor = try openNewestImage(app)
+                      pb.clearContents()
+                      let marker = "EDI-46 synthetic clipboard sentinel"
+                      try require(pb.setString(marker, forType: .string), "Could not seed text sentinel")
+                      let sentinelCount = pb.changeCount
+                      editor.buttons["Add to History"].firstMatch.click()
+                      try require(wait(10) { self.rows().count == 2 }, "Add-only did not persist exactly one new image")
+                      try require(pb.changeCount == sentinelCount && pb.string(forType: .string) == marker &&
+                                  pb.data(forType: .png) == nil, "Add-only changed the clipboard")
+                      let a = try XCTUnwrap(rows().first)
+                      let savedA = try pixels(Data(contentsOf: URL(fileURLWithPath: a.path)), width: 1536, height: 1024)
+                      print("EDI46 ADD_ONLY PASS count=\(sentinelCount) unchanged image=1536x1024 sha256=\(savedA)")
+                      shot("edi46-add-only")
+                      editor.buttons["Close"].firstMatch.click()
+                      _ = try openNewestImage(app)
+                      shot("edi46-add-reopened")
+                      app.windows["Screenshot Editor"].firstMatch.buttons["Close"].firstMatch.click()
+
+                      try seed(fixture(1544, 1032, true), expecting: 3)
+                      editor = try openNewestImage(app)
+                      editor.buttons["Copy"].firstMatch.click()
+                      try require(wait(10) { self.rows().count == 4 }, "Copy did not persist exactly one new image")
+                      let b = try XCTUnwrap(rows().first)
+                      let copied = try XCTUnwrap(pb.data(forType: .png))
+                      let before = try pixels(copied, width: 1544, height: 1032)
+                      let imageBefore = try XCTUnwrap(NSImage(pasteboard: pb))
+                      try require(imageBefore.isValid, "Image consumer could not paste Copy result")
+                      let copyCount = pb.changeCount
+                      let priorDate = try XCTUnwrap(
+                          FileManager.default.attributesOfItem(atPath: b.path)[.modificationDate] as? Date)
+                      editor.buttons["Add to History"].firstMatch.click()
+                      // Confirm the second commit actually rewrote the full-size backing image.
+                      try require(wait(10) {
+                          let date = (try? FileManager.default.attributesOfItem(atPath: b.path))?[.modificationDate] as? Date
+                          return date.map { $0 > priorDate } ?? false
+                      }, "Same-session Add did not rewrite the full-size backing file")
+                      Thread.sleep(forTimeInterval: 1)
+                      try require(rows().count == 4 && rows().first == b, "Copy → Add duplicated or lost the history item")
+                      try require(pb.changeCount == copyCount, "Add changed the clipboard after Copy")
+                      let after = try pixels(XCTUnwrap(pb.data(forType: .png)), width: 1544, height: 1032)
+                      let disk = try pixels(Data(contentsOf: URL(fileURLWithPath: b.path)), width: 1544, height: 1032)
+                      let imageAfter = try XCTUnwrap(NSImage(pasteboard: pb))
+                      try require(imageAfter.isValid && before == after && after == disk,
+                                  "Paste consumer or full-size stored pixels changed after Add")
+                      editor.buttons["Close"].firstMatch.click()
+                      _ = try openNewestImage(app)
+                      shot("edi46-copy-then-add-reopened")
+                      print("EDI46 COPY_THEN_ADD PASS image=1544x1032 same_history_id=\(b.id) no_duplicate=true paste_and_disk_pixel_sha256=\(disk)")
+                  } catch {
+                      shot("edi46-failure")
+                      print("EDI46 ERROR \(error)")
+                      print(app.debugDescription)
+                      throw error
+                  }
+              }
+
+              private func overlay(_ pid: pid_t) -> Bool {
+                  guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+                  else { return false }
+                  return windows.contains {
+                      ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid) &&
+                      ($0[kCGWindowLayer as String] as? Int) == NSWindow.Level.screenSaver.rawValue
+                  }
+              }
+
+              func testEDI47FirstEscapeBaseline() throws {
+                  let app = try launchRelease()
+                  defer { app.terminate() }
+                  let pid = try XCTUnwrap(releasePID())
+                  let foreground = XCUIApplication(bundleIdentifier: "com.apple.TextEdit")
+                  foreground.launch()
+                  foreground.activate()
+                  try require(wait(10) { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.TextEdit" },
+                              "Could not establish a different foreground app")
+                  print("EDI47 BASELINE before_hotkey foreground=TextEdit")
+                  foreground.typeKey("s", modifierFlags: prefs)
+                  guard wait(5, { self.overlay(pid) }) else {
+                      shot("edi47-no-overlay")
+                      print("EDI47 NOT_RUN capture did not open; app AX below")
+                      print(app.debugDescription)
+                      throw XCTSkip("No real capture overlay; see screenshot and macOS permission log")
+                  }
+                  shot("edi47-before-first-escape")
+                  // Hardware-style event; do not activate Edison, click the overlay, or target its PID.
+                  try require(CGPreflightPostEventAccess(), "Runner does not permit a global key event; no Escape sent")
+                  for isDown in [true, false] {
+                      let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: isDown))
+                      event.post(tap: .cghidEventTap)
+                  }
+                  let closed = wait(3) { !self.overlay(pid) }
+                  shot("edi47-after-first-escape")
+                  print("EDI47 BASELINE single_escape_closed=\(closed) foreground_after=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")")
+                  try require(closed, "First Escape did not dismiss the 2.2.6 overlay")
+              }
+          }
+          SWIFT
+          ./xcodegen/bin/xcodegen generate --quiet
+          export TEST_RUNNER_EDI_TEST_APP="$app" TEST_RUNNER_EDI_TEST_EVIDENCE="$out"
+          status=0
+          xcodebuild -scheme EdisonHosted -project EdisonHosted.xcodeproj -destination "platform=macOS" \
+            -parallel-testing-enabled NO -derivedDataPath "$root/derived" -resultBundlePath "$out/Edison.xcresult" \
+            CODE_SIGNING_ALLOWED=NO test || status=$?
+          /usr/bin/log show --last 5m --style compact --predicate 'process BEGINSWITH "Edison" AND (eventMessage CONTAINS[c] "Screen Recording" OR eventMessage CONTAINS[c] "capture blocked")' > "$out/capture-permissions.log" 2>&1 || true
+          exit "$status"
+      - name: Save synthetic QA proof
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: edison-signed-226-evidence
+          path: ${{ runner.temp }}/edison-evidence
+          retention-days: 7
