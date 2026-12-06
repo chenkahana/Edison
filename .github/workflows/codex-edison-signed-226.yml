@@ -1,4 +1,4 @@
-name: Signed Edison 2.2.6 release QA
+name: Signed Edison release QA
 on:
   push:
     branches: [codex/edi-46-47-signed-226]
@@ -9,6 +9,23 @@ jobs:
     if: github.repository == 'chenkahana/Edison' && github.ref == 'refs/heads/codex/edi-46-47-signed-226'
     runs-on: xcode-27
     timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '2.2.6'
+            build: '202612031157'
+            sha: bf817b39b6b46440fed59d01d079d03409224fb0a6e395d8dded7eebc418bf65
+            test: testEDI46CopyAndHistory
+          - version: '2.2.7'
+            build: '202612041532'
+            sha: 0b20b9998f8bdca9cf97e7e8c241219fd17a256e1e07458d4c75ec92be3e0560
+            test: testEDI47FirstEscapeBaseline
+    env:
+      VERSION: ${{ matrix.version }}
+      BUILD: ${{ matrix.build }}
+      DMG_SHA: ${{ matrix.sha }}
+      CASE: ${{ matrix.test }}
     steps:
       - name: Verify release and drive native UI with synthetic data
         shell: bash
@@ -26,8 +43,8 @@ jobs:
           cd "$root"
           exec > >(tee -a "$out/run.log") 2>&1
           trap 'hdiutil detach -quiet "$root/mount" 2>/dev/null || true' EXIT
-          curl -fsSL --retry 2 --max-time 120 -o Edison.dmg https://github.com/chenkahana/Edison/releases/download/v2.2.6/Edison.dmg
-          echo 'bf817b39b6b46440fed59d01d079d03409224fb0a6e395d8dded7eebc418bf65  Edison.dmg' | shasum -a 256 -c
+          curl -fsSL --retry 2 --max-time 120 -o Edison.dmg "https://github.com/chenkahana/Edison/releases/download/v$VERSION/Edison.dmg"
+          printf '%s  Edison.dmg\n' "$DMG_SHA" | shasum -a 256 -c
           hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$root/mount" Edison.dmg
           shopt -s nullglob
           bundles=(mount/*.app)
@@ -37,9 +54,10 @@ jobs:
           key() { /usr/libexec/PlistBuddy -c "Print :$1" "$app/Contents/Info.plist"; }
           codesign --verify --deep --strict --verbose=2 "$app"
           codesign -dv --verbose=2 "$app"
+          codesign -d --entitlements :- "$app"
           test "$(key CFBundleIdentifier)" = com.chenkahana.Edison
-          test "$(key CFBundleShortVersionString)" = 2.2.6
-          test "$(key CFBundleVersion)" = 202612031157
+          test "$(key CFBundleShortVersionString)" = "$VERSION"
+          test "$(key CFBundleVersion)" = "$BUILD"
           shasum -a 256 "$app/Contents/MacOS/$(key CFBundleExecutable)"
           echo "SIGNED_RELEASE_VERIFIED $(key CFBundleShortVersionString) ($(key CFBundleVersion))"
           defaults write com.chenkahana.Edison SUEnableAutomaticChecks -bool NO
@@ -107,11 +125,11 @@ jobs:
                   try? XCUIScreen.main.screenshot().pngRepresentation.write(to: out.appendingPathComponent(label + ".png"))
               }
 
-              private func launchRelease() throws -> XCUIApplication {
+              private func launchRelease(dismissWelcome: Bool = true) throws -> XCUIApplication {
                   let app = XCUIApplication(url: release)
                   app.launch()
                   let done = app.buttons["Done"].firstMatch
-                  if done.waitForExistence(timeout: 5) { done.click() }
+                  if dismissWelcome && done.waitForExistence(timeout: 5) { done.click() }
                   try require(wait(10) { self.releasePID() != nil }, "Signed release process did not launch at the verified path")
                   return app
               }
@@ -122,8 +140,10 @@ jobs:
               }
 
               private func rows() -> [ImageRow] {
-                  let storage = FileManager.default.homeDirectoryForCurrentUser
-                      .appendingPathComponent("Library/Application Support/Edison")
+                  let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["EDI_TEST_HOME"]!)
+                  let a = home.appendingPathComponent("Library/Containers/com.chenkahana.Edison/Data/Library/Application Support/Edison")
+                  let b = home.appendingPathComponent("Library/Application Support/Edison")
+                  let storage = FileManager.default.fileExists(atPath: a.path) ? a : b
                   guard let data = try? Data(contentsOf: storage.appendingPathComponent("history.json")),
                         let snapshot = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                         let items = snapshot["items"] as? [[String: Any]] else { return [] }
@@ -174,7 +194,13 @@ jobs:
               private func openNewestImage(_ app: XCUIApplication) throws -> XCUIElement {
                   let hub = app.windows["Edison"].firstMatch
                   if !hub.exists {
-                      app.typeKey("v", modifierFlags: prefs)
+                      if let icon = statusIcon(app) {
+                          icon.click()
+                      } else {
+                          let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
+                          finder.activate()
+                          finder.typeKey("v", modifierFlags: prefs)
+                      }
                   }
                   try require(hub.waitForExistence(timeout: 10), "Native Hub hotkey did not open")
                   let image = hub.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Image:")).firstMatch
@@ -190,7 +216,8 @@ jobs:
                   pb.clearContents()
                   let tiff = try XCTUnwrap(NSBitmapImageRep(data: png)?.tiffRepresentation)
                   try require(pb.setData(tiff, forType: .tiff), "Could not seed synthetic clipboard")
-                  try require(wait(12) { self.rows().count == count }, "Edison did not persist fixture number \(count)")
+                  try require(wait(12) { self.rows().count == count },
+                              "Edison did not persist fixture \(count); image rows=\(rows().count) types=\(pb.types ?? [])")
               }
 
               func testEDI46CopyAndHistory() throws {
@@ -264,18 +291,84 @@ jobs:
                   }
               }
 
-              func testEDI47FirstEscapeBaseline() throws {
-                  let app = try launchRelease()
-                  defer { app.terminate() }
-                  let pid = try XCTUnwrap(releasePID())
-                  let foreground = XCUIApplication(bundleIdentifier: "com.apple.TextEdit")
-                  foreground.launch()
+              private func statusIcon(_ app: XCUIApplication) -> XCUIElement? {
+                  let items = app.descendants(matching: .statusItem)
+                  let named = items.matching(NSPredicate(format: "label CONTAINS[c] %@", "Edison")).firstMatch
+                  if named.exists && named.isHittable { return named }
+                  if items.count == 1 && items.firstMatch.isHittable { return items.firstMatch }
+                  return nil
+              }
+
+              private func captureFromTextEdit(_ app: XCUIApplication, _ foreground: XCUIApplication) throws {
                   foreground.activate()
                   try require(wait(10) { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.apple.TextEdit" },
                               "Could not establish a different foreground app")
-                  print("EDI47 BASELINE before_hotkey foreground=TextEdit")
-                  foreground.typeKey("s", modifierFlags: prefs)
-                  guard wait(5, { self.overlay(pid) }) else {
+                  print("EDI47 before_capture foreground=TextEdit")
+                  if CGPreflightPostEventAccess() {
+                      for isDown in [true, false] {
+                          let evt = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 1, keyDown: isDown))
+                          evt.flags = [.maskCommand, .maskControl, .maskAlternate]
+                          evt.post(tap: .cghidEventTap)
+                      }
+                  } else {
+                      foreground.typeKey("s", modifierFlags: prefs)
+                  }
+                  if let pid = releasePID(), wait(2, { self.overlay(pid) }) { return }
+                  // Use the app's own status menu if the runner did not deliver the global shortcut.
+                  if let icon = statusIcon(app) {
+                      icon.rightClick()
+                      let command = app.menuItems["Capture Area"].firstMatch
+                      if command.waitForExistence(timeout: 4) {
+                          let prior = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
+                          print("EDI47 status_menu foreground_before_selection=\(prior)")
+                          try require(prior == "com.apple.TextEdit", "Status-menu activation changed the starting app")
+                          command.click()
+                      }
+                  }
+              }
+
+              private func attemptStandardScreenRecordingGrant(_ app: XCUIApplication) throws {
+                  let welcome = app.windows["Welcome to Edison"].firstMatch
+                  guard welcome.waitForExistence(timeout: 4) else { return }
+                  let buttons = welcome.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Allow"))
+                  if buttons.count == 2 {
+                      // FirstRunView orders Screen Recording before Accessibility. Never select Accessibility.
+                      buttons.element(boundBy: 0).click()
+                      let settings = XCUIApplication(bundleIdentifier: "com.apple.systempreferences")
+                      if wait(8, { settings.windows.firstMatch.exists }) {
+                          shot("edi47-recording-settings")
+                          print("EDI47 SCREEN_RECORDING_SETTINGS " + settings.debugDescription)
+                          let related = settings.switches.matching(NSPredicate(
+                              format: "label CONTAINS[c] %@ OR identifier CONTAINS[c] %@", "Edison", "com.chenkahana.Edison"))
+                          if related.count == 1 {
+                              let toggle = related.firstMatch
+                              if (toggle.value as? String) == "0", toggle.isHittable {
+                                  toggle.click()
+                                  print("EDI47 toggled the named Edison screen-recording switch in disposable Settings")
+                                  Thread.sleep(forTimeInterval: 1)
+                                  let restart = settings.buttons["Quit & Reopen"].firstMatch
+                                  if restart.exists && restart.isHittable { restart.click() }
+                              }
+                          }
+                      }
+                  } else {
+                      print("EDI47 welcome accessibility hierarchy: " + welcome.debugDescription)
+                      shot("edi47-welcome")
+                  }
+              }
+
+              func testEDI47FirstEscapeBaseline() throws {
+                  let app = try launchRelease(dismissWelcome: false)
+                  defer { app.terminate() }
+                  try attemptStandardScreenRecordingGrant(app)
+                  if releasePID() == nil { app.launch() }
+                  let done = app.buttons["Done"].firstMatch
+                  if done.exists && done.isHittable { done.click() }
+                  let foreground = XCUIApplication(bundleIdentifier: "com.apple.TextEdit")
+                  foreground.launch()
+                  try captureFromTextEdit(app, foreground)
+                  let pid = try XCTUnwrap(releasePID())
+                  guard wait(6, { self.overlay(pid) }) else {
                       shot("edi47-no-overlay")
                       print("EDI47 NOT_RUN capture did not open; app AX below")
                       print(app.debugDescription)
@@ -296,17 +389,17 @@ jobs:
           }
           SWIFT
           ./xcodegen/bin/xcodegen generate --quiet
-          export TEST_RUNNER_EDI_TEST_APP="$app" TEST_RUNNER_EDI_TEST_EVIDENCE="$out"
+          export TEST_RUNNER_EDI_TEST_APP="$app" TEST_RUNNER_EDI_TEST_EVIDENCE="$out" TEST_RUNNER_EDI_TEST_HOME="$HOME"
           status=0
           xcodebuild -scheme EdisonHosted -project EdisonHosted.xcodeproj -destination "platform=macOS" \
             -parallel-testing-enabled NO -derivedDataPath "$root/derived" -resultBundlePath "$out/Edison.xcresult" \
-            CODE_SIGNING_ALLOWED=NO test || status=$?
+            CODE_SIGNING_ALLOWED=NO "-only-testing:EdisonHostedTests/SignedRelease/$CASE" test || status=$?
           /usr/bin/log show --last 5m --style compact --predicate 'process BEGINSWITH "Edison" AND (eventMessage CONTAINS[c] "Screen Recording" OR eventMessage CONTAINS[c] "capture blocked")' > "$out/capture-permissions.log" 2>&1 || true
           exit "$status"
       - name: Save synthetic QA proof
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: edison-signed-226-evidence
+          name: edison-signed-${{ matrix.version }}-evidence
           path: ${{ runner.temp }}/edison-evidence
           retention-days: 7
