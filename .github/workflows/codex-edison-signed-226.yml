@@ -215,6 +215,9 @@ jobs:
                   }
                   let editor = app.descendants(matching: .any)["editor-window"].firstMatch
                   try require(editor.buttons["Add to History"].firstMatch.waitForExistence(timeout: 10), "Hub image did not reopen in editor")
+                  app.activate()
+                  try require(wait(5) { NSWorkspace.shared.frontmostApplication?.bundleIdentifier == self.bundleID },
+                              "Native editor is not foreground")
                   return editor
               }
 
@@ -238,7 +241,9 @@ jobs:
                       try require(pb.setString(marker, forType: .string), "Could not seed text sentinel")
                       let sentinelCount = pb.changeCount
                       editor.buttons["Add to History"].firstMatch.click()
-                      try require(wait(10) { self.rows().count == 2 }, "Add-only did not persist exactly one new image")
+                      let addOK = wait(10) { self.rows().count == 2 }
+                      print("EDI46 ADD_ONLY after_click rows=\(rows().count) clipboard_change_count=\(pb.changeCount) front=\(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")")
+                      try require(addOK, "Add-only did not persist exactly one new image; rows=\(rows().count)")
                       try require(pb.changeCount == sentinelCount && pb.string(forType: .string) == marker &&
                                   pb.data(forType: .png) == nil, "Add-only changed the clipboard")
                       let a = try XCTUnwrap(rows().first)
@@ -346,7 +351,7 @@ jobs:
                   let button = welcome.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@", "Screen Recording,", "Allow…")).firstMatch
                   if button.exists && (button.value as? String) == "Not allowed" {
                       // The combined accessibility element includes the real Allow button at the trailing edge.
-                      button.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).click()
+                      button.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.24)).click()
                       shot("edi47-permission-request")
                       let settings = XCUIApplication(bundleIdentifier: "com.apple.systempreferences")
                       if wait(8, { settings.windows.firstMatch.exists }) {
