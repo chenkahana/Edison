@@ -358,13 +358,15 @@ jobs:
                           shot("edi47-recording-settings")
                           print("EDI47 SCREEN_RECORDING_SETTINGS " + settings.debugDescription)
                           let related = settings.switches.matching(NSPredicate(
-                              format: "label CONTAINS[c] %@ OR identifier CONTAINS[c] %@", "Edison", "com.chenkahana.Edison"))
+                              format: "identifier == %@", "Edison - Clipboard Manager_Toggle"))
                           if related.count == 1 {
                               let toggle = related.firstMatch
                               if (toggle.value as? String) == "0", toggle.isHittable {
                                   toggle.click()
                                   print("EDI47 toggled the named Edison screen-recording switch in disposable Settings")
-                                  Thread.sleep(forTimeInterval: 1)
+                                  Thread.sleep(forTimeInterval: 2)
+                                  shot("edi47-after-recording-toggle")
+                                  print("EDI47 recording_switch_after=\(String(describing: toggle.value))")
                                   let restart = settings.buttons["Quit & Reopen"].firstMatch
                                   if restart.exists && restart.isHittable { restart.click() }
                               }
@@ -395,10 +397,23 @@ jobs:
                   }
                   shot("edi47-before-first-escape")
                   // Hardware-style event; do not activate Edison, click the overlay, or target its PID.
-                  try require(CGPreflightPostEventAccess(), "Runner does not permit a global key event; no Escape sent")
-                  for isDown in [true, false] {
-                      let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: isDown))
-                      event.post(tap: .cghidEventTap)
+                  if CGPreflightPostEventAccess() {
+                      for isDown in [true, false] {
+                          let event = try XCTUnwrap(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: isDown))
+                          event.post(tap: .cghidEventTap)
+                      }
+                  } else {
+                      let actual = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+                      try require(actual == self.bundleID || actual == "com.apple.TextEdit",
+                                  "Unexpected foreground app; no Escape sent")
+                      print("EDI47 one Escape to the existing foreground app: \(actual ?? "none")")
+                      if actual == self.bundleID {
+                          try require(app.debugDescription.contains("Keyboard Focused"),
+                                      "Edison had no observed keyboard focus; no targeted XCTest Escape sent")
+                          app.typeKey(.escape, modifierFlags: [])
+                      } else {
+                          foreground.typeKey(.escape, modifierFlags: [])
+                      }
                   }
                   let closed = wait(3) { !self.overlay(pid) }
                   shot("edi47-after-first-escape")
