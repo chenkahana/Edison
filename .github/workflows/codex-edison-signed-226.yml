@@ -236,6 +236,8 @@ jobs:
                   defer { shot("edi46-end"); app.terminate() }
                   do {
                       try require(rows().isEmpty, "History was not initially empty")
+                      // Monitor startup follows asynchronous history load; don't seed before it starts.
+                      Thread.sleep(forTimeInterval: 4)
                       try seed(fixture(1536, 1024, false), expecting: 1)
                       var editor = try openNewestImage(app)
                       pb.clearContents()
@@ -357,9 +359,9 @@ jobs:
                   }
               }
 
-              private func attemptStandardScreenRecordingGrant(_ app: XCUIApplication) throws {
+              private func attemptStandardScreenRecordingGrant(_ app: XCUIApplication) throws -> Bool {
                   let welcome = app.windows["Welcome to Edison"].firstMatch
-                  guard welcome.waitForExistence(timeout: 4) else { return }
+                  guard welcome.waitForExistence(timeout: 4) else { return false }
                   let button = welcome.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@", "Screen Recording,", "Allow…")).firstMatch
                   if button.exists && (button.value as? String) == "Not allowed" {
                       // The combined accessibility element includes the real Allow button at the trailing edge.
@@ -388,20 +390,31 @@ jobs:
                                   print("EDI47 recording_switch_after=\(String(describing: toggle.value))")
                                   let restart = settings.buttons["Quit & Reopen"].firstMatch
                                   if restart.exists && restart.isHittable { restart.click() }
+                                  return true
                               }
+                              if (raw as? String) == "1" || (raw as? NSNumber)?.intValue == 1 { return true }
                           }
                       }
                   } else {
                       print("EDI47 welcome accessibility hierarchy: " + welcome.debugDescription)
                       shot("edi47-welcome")
                   }
+                  return false
               }
 
               func testEDI47FirstEscapeBaseline() throws {
                   let app = try launchRelease(dismissWelcome: false)
                   defer { app.terminate() }
-                  try attemptStandardScreenRecordingGrant(app)
-                  if releasePID() == nil { app.launch() }
+                  let oldPID = releasePID()
+                  if try attemptStandardScreenRecordingGrant(app) {
+                      // A running process keeps its original Screen Recording decision until a fresh launch.
+                      if releasePID() == oldPID { app.terminate() }
+                      if releasePID() == nil { app.launch() }
+                      try require(wait(10) { self.releasePID() != nil && self.releasePID() != oldPID },
+                                  "Could not verify a new Edison process after granting Screen Recording")
+                      print("EDI47 relaunched after runner consent")
+                      shot("edi47-after-permission-relaunch")
+                  }
                   let done = app.buttons["Done"].firstMatch
                   if done.exists && done.isHittable { done.click() }
                   let foreground = XCUIApplication(bundleIdentifier: "com.apple.TextEdit")
