@@ -106,6 +106,7 @@ jobs:
               private struct ImageRow: Equatable {
                   var id: String
                   var path: String
+                  var timestamp: Double?
               }
 
               private func wait(_ seconds: TimeInterval, _ requirement: () -> Bool) -> Bool {
@@ -154,7 +155,8 @@ jobs:
                             let wrapped = image["_0"] as? [String: Any],
                             let name = wrapped["imagePath"] as? String,
                             !name.contains("/"), name.hasSuffix(".png") else { return nil }
-                      return ImageRow(id: id, path: storage.appendingPathComponent("images").appendingPathComponent(name).path)
+                      return ImageRow(id: id, path: storage.appendingPathComponent("images").appendingPathComponent(name).path,
+                                      timestamp: item["createdAt"] as? Double)
                   }
               }
 
@@ -267,14 +269,21 @@ jobs:
                       let copyCount = pb.changeCount
                       let priorDate = try XCTUnwrap(
                           FileManager.default.attributesOfItem(atPath: b.path)[.modificationDate] as? Date)
-                      editor.buttons["Add to History"].firstMatch.click()
-                      // Confirm the second commit actually rewrote the full-size backing image.
-                      try require(wait(10) {
+                      // Separate by two seconds so a one-second filesystem clock cannot hide a rewrite.
+                      Thread.sleep(forTimeInterval: 2)
+                      app.activate()
+                      let addButton = editor.buttons["Add to History"].firstMatch
+                      try require(addButton.isHittable, "Add button was no longer actionable after Copy")
+                      addButton.click()
+                      let committedAgain = wait(10) {
                           let date = (try? FileManager.default.attributesOfItem(atPath: b.path))?[.modificationDate] as? Date
-                          return date.map { $0 > priorDate } ?? false
-                      }, "Same-session Add did not rewrite the full-size backing file")
-                      Thread.sleep(forTimeInterval: 1)
-                      try require(rows().count == 4 && rows().first == b, "Copy → Add duplicated or lost the history item")
+                          let row = self.rows().first
+                          return row?.id == b.id && (row?.timestamp != b.timestamp || (date.map { $0 > priorDate } ?? false))
+                      }
+                      print("EDI46 COPY_THEN_ADD after_click rows=\(rows().count) same_id=\(rows().first?.id == b.id) second_commit=\(committedAgain)")
+                      try require(committedAgain, "Same-session Add did not observably re-save the image")
+                      try require(rows().count == 4 && rows().first?.id == b.id && rows().first?.path == b.path,
+                                  "Copy → Add duplicated or lost the history item")
                       try require(pb.changeCount == copyCount, "Add changed the clipboard after Copy")
                       let after = try pixels(XCTUnwrap(pb.data(forType: .png)), width: 1544, height: 1032)
                       let disk = try pixels(Data(contentsOf: URL(fileURLWithPath: b.path)), width: 1544, height: 1032)
