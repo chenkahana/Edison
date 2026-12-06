@@ -192,7 +192,7 @@ jobs:
               }
 
               private func openNewestImage(_ app: XCUIApplication) throws -> XCUIElement {
-                  let hub = app.windows["Edison"].firstMatch
+                  let hub = app.descendants(matching: .any)["hub-window"].firstMatch
                   if !hub.exists {
                       if let icon = statusIcon(app) {
                           icon.click()
@@ -205,9 +205,15 @@ jobs:
                   try require(hub.waitForExistence(timeout: 10), "Native Hub hotkey did not open")
                   let image = hub.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Image:")).firstMatch
                   try require(image.waitForExistence(timeout: 10), "No image card exposed by Hub")
-                  image.click()
-                  app.typeKey("e", modifierFlags: .command)
-                  let editor = app.windows["Screenshot Editor"].firstMatch
+                  image.rightClick()
+                  let annotate = app.menuItems.matching(NSPredicate(format: "label BEGINSWITH %@", "Annotate Image")).firstMatch
+                  if annotate.waitForExistence(timeout: 4) {
+                      annotate.click()
+                  } else {
+                      image.click()
+                      app.typeKey("e", modifierFlags: .command)
+                  }
+                  let editor = app.descendants(matching: .any)["editor-window"].firstMatch
                   try require(editor.buttons["Add to History"].firstMatch.waitForExistence(timeout: 10), "Hub image did not reopen in editor")
                   return editor
               }
@@ -242,7 +248,7 @@ jobs:
                       editor.buttons["Close"].firstMatch.click()
                       _ = try openNewestImage(app)
                       shot("edi46-add-reopened")
-                      app.windows["Screenshot Editor"].firstMatch.buttons["Close"].firstMatch.click()
+                      app.descendants(matching: .any)["editor-window"].firstMatch.buttons["Close"].firstMatch.click()
 
                       try seed(fixture(1544, 1032, true), expecting: 3)
                       editor = try openNewestImage(app)
@@ -316,13 +322,20 @@ jobs:
                   if let pid = releasePID(), wait(2, { self.overlay(pid) }) { return }
                   // Use the app's own status menu if the runner did not deliver the global shortcut.
                   if let icon = statusIcon(app) {
-                      icon.rightClick()
+                      let textWindow = foreground.windows.firstMatch
+                      try require(textWindow.exists, "No foreground TextEdit fixture window")
+                      let windowFrame = textWindow.frame
+                      func coordinate(_ frame: CGRect) -> XCUICoordinate {
+                          textWindow.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+                              .withOffset(CGVector(dx: frame.midX - windowFrame.minX, dy: frame.midY - windowFrame.minY))
+                      }
+                      coordinate(icon.frame).rightClick()
                       let command = app.menuItems["Capture Area"].firstMatch
                       if command.waitForExistence(timeout: 4) {
                           let prior = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
                           print("EDI47 status_menu foreground_before_selection=\(prior)")
                           try require(prior == "com.apple.TextEdit", "Status-menu activation changed the starting app")
-                          command.click()
+                          coordinate(command.frame).click()
                       }
                   }
               }
@@ -330,10 +343,11 @@ jobs:
               private func attemptStandardScreenRecordingGrant(_ app: XCUIApplication) throws {
                   let welcome = app.windows["Welcome to Edison"].firstMatch
                   guard welcome.waitForExistence(timeout: 4) else { return }
-                  let buttons = welcome.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@", "Allow"))
-                  if buttons.count == 2 {
-                      // FirstRunView orders Screen Recording before Accessibility. Never select Accessibility.
-                      buttons.element(boundBy: 0).click()
+                  let button = welcome.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@", "Screen Recording,", "Allow…")).firstMatch
+                  if button.exists && (button.value as? String) == "Not allowed" {
+                      // The combined accessibility element includes the real Allow button at the trailing edge.
+                      button.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).click()
+                      shot("edi47-permission-request")
                       let settings = XCUIApplication(bundleIdentifier: "com.apple.systempreferences")
                       if wait(8, { settings.windows.firstMatch.exists }) {
                           shot("edi47-recording-settings")
