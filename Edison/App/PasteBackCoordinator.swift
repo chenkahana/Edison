@@ -116,7 +116,22 @@ struct PasteBackCoordinator {
         onAccessibilityDenied: @escaping AccessibilityDeniedHandler = {},
         completion: @escaping CompletionHandler = {}
     ) {
-        guard writeItemToClipboard(item, mode) else {
+        run(
+            prepareClipboard: { writeItemToClipboard(item, mode) },
+            targetApp: targetApp,
+            onAccessibilityDenied: onAccessibilityDenied,
+            completion: completion
+        )
+    }
+
+    /// Pastes what is already on the clipboard, after `prepareClipboard` has adjusted it (for example to plain text).
+    func run(
+        prepareClipboard: () -> Bool,
+        targetApp: NSRunningApplication?,
+        onAccessibilityDenied: @escaping AccessibilityDeniedHandler = {},
+        completion: @escaping CompletionHandler = {}
+    ) {
+        guard prepareClipboard() else {
             completion()
             return
         }

@@ -73,6 +73,7 @@ Global shortcuts can be changed or added in **Settings › Keyboard Shortcuts**.
 |---|---|
 | **⌃⌥⌘V** | Open or close the Hub (⇧⌘V if you used Edison before 2.2) |
 | **⌃⌥⌘S** | Capture an area (⇧⌘S if you used Edison before 2.2) |
+| **⌃⌥⌘P** | Paste whatever is on the clipboard as plain text, in the app you're in (change it in Settings) |
 | *(assignable)* | Capture window, capture full screen, capture previous area, edit last screenshot, pause/resume history, open Settings |
 
 | In the Hub | |

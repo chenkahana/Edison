@@ -47,6 +47,7 @@ struct HubHeaderView: View {
 
                 HStack(alignment: .center, spacing: HubTheme.Space.x2) {
                     collectionControls
+                    plainTextPasteButton
                     fileDropPill
                 }
             }
@@ -109,9 +110,28 @@ struct HubHeaderView: View {
         HStack(alignment: .center, spacing: HubTheme.Space.x2) {
             filterControls
             collectionControls
+            plainTextPasteButton
             fileDropPill
         }
         .fixedSize(horizontal: true, vertical: false)
+    }
+
+    /// Makes ⇧Return findable: pastes the selected item without its formatting.
+    private var plainTextPasteButton: some View {
+        Button {
+            onConfirm(.plainText)
+        } label: {
+            Label("Plain text", systemImage: "textformat")
+                .font(HubTheme.TypeRamp.size12Semibold)
+                .foregroundStyle(HubTheme.textSecondary)
+                .padding(.horizontal, HubTheme.Space.x3)
+                .frame(height: HubTheme.searchPillHeight)
+                .background(Capsule(style: .continuous).fill(HubTheme.cardFillMuted))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("Paste the selected item as plain text (⇧Return)")
+        .accessibilityLabel("Paste as Plain Text")
     }
 
     private var fileDropPill: some View {

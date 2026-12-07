@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Paste
+- New shortcut, ⌃⌥⌘P, pastes what's on the clipboard as plain text in the app you're in, without opening the Hub.
+  Change it under Settings, Keyboard Shortcuts, "Paste Clipboard as Plain Text". If the clipboard has no text, Edison
+  says so. The plain version isn't added to history; the formatted original stays there.
+- The Hub header has a "Plain text" button that pastes the selected item without formatting, same as ⇧Return.
+- If you used Edison before, your saved shortcuts don't change; set the new one in Settings.
+
 ## 2.2.6 — 2026-12-03
 
 ### Screenshot editor

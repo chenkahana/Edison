@@ -219,6 +219,16 @@ final class ClipboardCoordinator: ObservableObject {
         return wroteToPasteboard
     }
 
+    /// Replaces what's on the clipboard with just its text, so the next ⌘V pastes without formatting. Returns false
+    /// when the clipboard has no text. The rewrite isn't added to history: the formatted original is already there.
+    @discardableResult
+    func rewriteClipboardAsPlainText() -> Bool {
+        guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return false }
+        defer { clipboardMonitor.markCurrentChangeObserved() }
+        pasteboard.clearContents()
+        return pasteboard.setData(Data(text.utf8), forType: .string)
+    }
+
     private func writeSourceFormattedText(
         _ item: ClipboardItem,
         value: String,

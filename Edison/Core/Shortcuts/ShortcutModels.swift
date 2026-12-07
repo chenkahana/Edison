@@ -11,6 +11,7 @@ enum ShortcutAction: String, CaseIterable, Codable, Hashable, Identifiable {
     case editLastScreenshot
     case toggleHistoryPause
     case openSettings
+    case pasteAsPlainText
 
     var id: String { rawValue }
 
@@ -24,6 +25,7 @@ enum ShortcutAction: String, CaseIterable, Codable, Hashable, Identifiable {
         case .editLastScreenshot: return "Annotate Last Screenshot"
         case .toggleHistoryPause: return "Pause or Resume Clipboard History"
         case .openSettings: return "Open Settings"
+        case .pasteAsPlainText: return "Paste Clipboard as Plain Text"
         }
     }
 }
@@ -41,6 +43,13 @@ struct Shortcut: Codable, Hashable {
 
     static let defaultCaptureScreenshot = Shortcut(
         keyCode: UInt32(kVK_ANSI_S),
+        modifiers: UInt32(cmdKey | optionKey | controlKey)
+    )
+
+    /// Pastes whatever is on the clipboard as plain text in the app you're in. ⌃⌥⌘P, in the same family as the other
+    /// defaults, so it doesn't take a command from another app.
+    static let defaultPasteAsPlainText = Shortcut(
+        keyCode: UInt32(kVK_ANSI_P),
         modifiers: UInt32(cmdKey | optionKey | controlKey)
     )
 
@@ -121,7 +130,8 @@ struct ShortcutSet: Codable, Hashable {
 
     static let `default` = ShortcutSet(map: [
         .openHub: .defaultOpenHub,
-        .captureScreenshot: .defaultCaptureScreenshot
+        .captureScreenshot: .defaultCaptureScreenshot,
+        .pasteAsPlainText: .defaultPasteAsPlainText
     ])
 
     static let previousDefault = ShortcutSet(map: [
@@ -135,6 +145,8 @@ struct ShortcutSet: Codable, Hashable {
             return .defaultOpenHub
         case .captureScreenshot:
             return .defaultCaptureScreenshot
+        case .pasteAsPlainText:
+            return .defaultPasteAsPlainText
         case .captureWindow, .captureFullScreen, .capturePreviousArea, .editLastScreenshot, .toggleHistoryPause, .openSettings:
             return nil
         }
