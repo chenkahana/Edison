@@ -81,12 +81,8 @@ struct HubShelfView: View {
                 scrollToSelection(listProxy, selectedItem?.id, true)
             }
         }
-        .safeAreaInset(edge: .leading, spacing: HubTheme.Space.x2) {
-            VStack(alignment: .leading) {
-                HubFileDropPill(session: fileImports, target: .shelf, add: addFile, surfaceTargeted: fileDropTargeted)
-                Spacer(minLength: 0)
-            }
-        }
+        // One drop pill per layout: the header carries it, so the shelf does not repeat it (#126). Dropping files on the
+        // shelf itself still works through the onDrop above.
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
