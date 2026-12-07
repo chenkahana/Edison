@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Editor
+- The toolbar keeps "Drag" and "Reset Crop" on one line at narrow window widths; the hint text gives way first.
+
 ### Paste
 - New shortcut, ⌃⌥⌘P, pastes what's on the clipboard as plain text in the app you're in, without opening the Hub.
   Change it under Settings, Keyboard Shortcuts, "Paste Clipboard as Plain Text". If the clipboard has no text, Edison
