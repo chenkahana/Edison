@@ -209,6 +209,8 @@ private struct EditorSessionView: View {
             Text("Drag")
                 .font(HubTheme.TypeRamp.size12Semibold)
                 .foregroundStyle(HubTheme.textSecondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, HubTheme.Space.x2)
         .padding(.vertical, 4)
@@ -272,6 +274,8 @@ private struct EditorSessionView: View {
                     session.commit(snapshot: snapshot)
                 } label: {
                     Label("Reset Crop", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 .buttonStyle(.borderless)
             }
