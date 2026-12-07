@@ -19,6 +19,11 @@
 - The Open Settings shortcut opens Settings every time. If macOS ignored the first request (it can when nothing was
   clicked), Edison now presses the menu's Settings… item itself.
 
+### Shortcuts
+- Shortcut labels in Settings and the status-bar menu now read like Mac menus ("V") even when a Hebrew, Arabic
+  or Russian keyboard layout is selected. Before, they showed a letter from that layout in right-to-left order,
+  like "ה⌘⌥^". (GitHub #129)
+
 ### Paste
 - New shortcut, ⌃⌥⌘P, pastes what's on the clipboard as plain text in the app you're in, without opening the Hub.
   Change it under Settings, Keyboard Shortcuts, "Paste Clipboard as Plain Text". If the clipboard has no text, Edison

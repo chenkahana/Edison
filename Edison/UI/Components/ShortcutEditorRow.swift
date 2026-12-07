@@ -111,9 +111,12 @@ final class KeyRecorderField: NSView {
             label = "Not Set"
         }
 
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.baseWritingDirection = .leftToRight
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: isRecording ? NSColor.secondaryLabelColor : NSColor.labelColor
+            .foregroundColor: isRecording ? NSColor.secondaryLabelColor : NSColor.labelColor,
+            .paragraphStyle: paragraph
         ]
         let str = NSAttributedString(string: label, attributes: attrs)
         let size = str.size()
@@ -196,7 +199,9 @@ final class KeyRecorderField: NSView {
         var deadKeyState: UInt32 = 0
         var chars = [UniChar](repeating: 0, count: 4)
         var length = 0
-        guard let kb = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue(),
+        // Like Mac menus, show the key from an ASCII-capable layout, not the current input source, so a
+        // Hebrew/Arabic/Russian layout does not put a non-Latin letter (and RTL order) into the label.
+        guard let kb = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
               let layoutData = TISGetInputSourceProperty(kb, kTISPropertyUnicodeKeyLayoutData) else {
             return "?"
         }
