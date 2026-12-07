@@ -26,13 +26,14 @@ struct ShortcutModelTests {
         #expect(Shortcut.previousDefaultCaptureScreenshot.modifiers == UInt32(cmdKey | shiftKey))
     }
 
-    @Test("Only Open Hub and Capture Area have a default")
+    @Test("Only Open Hub, Capture Area and Paste as Plain Text have a default")
     func defaultShortcutPerAction() {
         for action in ShortcutAction.allCases {
             let expected: Shortcut?
             switch action {
             case .openHub: expected = .defaultOpenHub
             case .captureScreenshot: expected = .defaultCaptureScreenshot
+            case .pasteAsPlainText: expected = .defaultPasteAsPlainText
             default: expected = nil
             }
             #expect(ShortcutSet.defaultShortcut(for: action) == expected)

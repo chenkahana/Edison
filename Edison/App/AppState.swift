@@ -446,6 +446,8 @@ final class AppState: ObservableObject {
             setHistoryPaused(!isHistoryPaused)
         case .openSettings:
             windowRouter?.openSettings()
+        case .pasteAsPlainText:
+            pasteClipboardAsPlainText()
         }
     }
 
@@ -881,6 +883,35 @@ final class AppState: ObservableObject {
             item: item,
             targetApp: targetApp,
             mode: mode,
+            onAccessibilityDenied: { [weak self] in
+                self?.handleAccessibilityDeniedForPasteBack()
+            },
+            completion: { [weak self] in
+                self?.finishPasteBack()
+            }
+        )
+    }
+
+    /// The global "Paste Clipboard as Plain Text" shortcut: strips the clipboard to its text and pastes it into the app
+    /// in front, whether or not the Hub is open.
+    func pasteClipboardAsPlainText() {
+        guard !isPasteInFlight else { return }
+
+        capturePasteBackTargetApp()
+        let targetApp = pasteBackTargetApp ?? lastActiveApp
+        isPasteInFlight = true
+        accessibilityDenied = false
+
+        pasteBackCoordinator.run(
+            prepareClipboard: { [weak self] in
+                guard let self else { return false }
+                guard self.clipboardCoordinator.rewriteClipboardAsPlainText() else {
+                    self.messageHUD.show(message: "The clipboard has no text to paste as plain text.")
+                    return false
+                }
+                return true
+            },
+            targetApp: targetApp,
             onAccessibilityDenied: { [weak self] in
                 self?.handleAccessibilityDeniedForPasteBack()
             },
