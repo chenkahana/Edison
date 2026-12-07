@@ -11,6 +11,10 @@
 ### Settings
 - Opening Settings on Keyboard Shortcuts no longer starts recording the Open Hub shortcut. A shortcut records only after you click it.
 
+### Capture
+- Area capture on a secondary Retina display no longer shows the frozen screen a few pixels off from the real
+  screen inside the selection; the frozen frame is drawn pixel-aligned now. (GitHub #130)
+
 ### Paste
 - New shortcut, ⌃⌥⌘P, pastes what's on the clipboard as plain text in the app you're in, without opening the Hub.
   Change it under Settings, Keyboard Shortcuts, "Paste Clipboard as Plain Text". If the clipboard has no text, Edison
