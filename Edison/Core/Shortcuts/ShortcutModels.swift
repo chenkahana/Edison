@@ -93,7 +93,8 @@ extension Shortcut {
     /// The character a menu item shows for this shortcut's key in the current keyboard layout, or nil when the
     /// layout gives none.
     var menuKeyEquivalent: String? {
-        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+        // ASCII-capable layout, like Mac menus: the glyph stays Latin under a Hebrew/Arabic/Russian layout.
+        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
               let layoutData = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else {
             return nil
         }
