@@ -71,16 +71,13 @@ struct EditorWindowLayoutTests {
     }
 
     private func render(_ appState: AppState, size: NSSize, appearance: NSAppearance.Name, to url: URL) throws {
+        // No window on purpose: EditorWindowView sets `window.minSize = 920x620` when it resolves one,
+        // which would clamp the 668 pt case, and a hosting view in a window sizes itself to its
+        // intrinsic content size (668 came back as 711). Layout offscreen keeps the requested width.
         let host = NSHostingView(rootView: EditorWindowView().environmentObject(appState))
+        host.sizingOptions = []
         host.frame = NSRect(origin: .zero, size: size)
         host.appearance = NSAppearance(named: appearance)
-        // Borderless: a titled window enforces a minimum width, which would silently widen the
-        // 668 pt case (as it did to 711 pt) and fake the proof.
-        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.appearance = host.appearance
-        window.contentView = host
-        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
-        window.orderFrontRegardless()
         // Let SwiftUI lay out and the canvas image load before the snapshot.
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
         host.layoutSubtreeIfNeeded()
@@ -89,7 +86,6 @@ struct EditorWindowLayoutTests {
         host.cacheDisplay(in: host.bounds, to: rep)
         let data = try #require(rep.representation(using: .png, properties: [:]))
         try data.write(to: url, options: .atomic)
-        window.orderOut(nil)
     }
 }
 #endif
