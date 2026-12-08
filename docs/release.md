@@ -41,8 +41,9 @@ arrive in the app.
   version, with that section as its notes. So a pull request with user-visible changes adds a new section at the top
   (the next patch, or a minor version for a feature).
 - A newest section marked `unreleased` ships too, as its version: the workflow stamps the heading with the release
-  date (UTC) and pushes that commit straight to main, so nobody dates sections by hand. The stamp commit skips CI
-  and cannot trigger another release (CHANGELOG.md is not an app path).
+  date (UTC) and opens a pull request that squash-merges itself once CI passes (branch rules require checks on
+  main), so nobody dates sections by hand. The stamp changes only CHANGELOG.md, which is not an app path, so it
+  triggers no further release.
 - Otherwise the release is the next patch after the newest tag (2.2 → 2.2.1 → 2.2.2), with the commit's subject as
   its notes.
 - The build number (`CFBundleVersion`, which Sparkle compares) is the release time in UTC, `YYYYMMDDHHMM`, so each
