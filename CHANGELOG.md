@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.2.11 — 2026-12-08
 
 ### Editor
 - The toolbar keeps "Drag" and "Reset Crop" on one line at narrow window widths; the hint text gives way first.
