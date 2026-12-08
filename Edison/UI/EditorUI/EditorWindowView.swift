@@ -122,6 +122,15 @@ private struct EditorSessionView: View {
     // MARK: - Toolbar
 
     private var toolbar: some View {
+        // Below the full row's ideal width the action buttons move into a menu instead of crushing.
+        ViewThatFits(in: .horizontal) {
+            toolbarRow(actionsInMenu: false)
+            toolbarRow(actionsInMenu: true)
+        }
+        .controlSize(.regular)
+    }
+
+    private func toolbarRow(actionsInMenu: Bool) -> some View {
         HStack(spacing: HubTheme.Space.x3) {
             HStack(spacing: 2) {
                 ForEach(ScreenshotTool.allCases) { item in
@@ -153,27 +162,13 @@ private struct EditorSessionView: View {
 
             dragOutChip
 
-            Button("Save…") {
-                commitPreviewIfNeeded()
-                appState.saveActiveScreenshot()
+            if actionsInMenu {
+                actionsMenu
+            } else {
+                saveButton
+                addToHistoryButton
+                copyButton
             }
-            .keyboardShortcut("s", modifiers: .command)
-            .help("Save as PNG (⌘S)")
-
-            Button("Add to History") {
-                commitPreviewIfNeeded()
-                appState.keepActiveScreenshot()
-            }
-            .help("Add to Edison history without copying")
-
-            Button("Copy") {
-                commitPreviewIfNeeded()
-                appState.copyActiveScreenshot()
-            }
-            .keyboardShortcut("c", modifiers: .command)
-            .help("Copy to clipboard (⌘C) · Copy and close (⌘↩)")
-            .buttonStyle(.borderedProminent)
-            .tint(HubTheme.accentBrand)
 
             Button("Close") {
                 commitPreviewIfNeeded()
@@ -181,7 +176,52 @@ private struct EditorSessionView: View {
             }
             .keyboardShortcut(.cancelAction)
         }
-        .controlSize(.regular)
+    }
+
+    private var saveButton: some View {
+        Button("Save…") {
+            commitPreviewIfNeeded()
+            appState.saveActiveScreenshot()
+        }
+        .keyboardShortcut("s", modifiers: .command)
+        .help("Save as PNG (⌘S)")
+    }
+
+    private var addToHistoryButton: some View {
+        Button("Add to History") {
+            commitPreviewIfNeeded()
+            appState.keepActiveScreenshot()
+        }
+        .help("Add to Edison history without copying")
+    }
+
+    private var copyButton: some View {
+        Button("Copy") {
+            commitPreviewIfNeeded()
+            appState.copyActiveScreenshot()
+        }
+        .keyboardShortcut("c", modifiers: .command)
+        .help("Copy to clipboard (⌘C) · Copy and close (⌘↩)")
+        .buttonStyle(.borderedProminent)
+        .tint(HubTheme.accentBrand)
+    }
+
+    /// Narrow-window home for the action buttons, so the toolbar never wraps or crushes them.
+    private var actionsMenu: some View {
+        Menu {
+            saveButton
+            addToHistoryButton
+            copyButton
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(HubTheme.TypeRamp.size13Semibold)
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .help("Save, history, and copy actions")
+        .accessibilityLabel("More actions")
     }
 
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -293,6 +333,8 @@ private struct EditorSessionView: View {
             Text("\(Int(visibleImageRect.width)) × \(Int(visibleImageRect.height))")
                 .font(HubTheme.TypeRamp.size11MediumMonoDigit)
                 .foregroundStyle(HubTheme.textSecondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, HubTheme.Space.x3)
         .padding(.vertical, HubTheme.Space.x1)

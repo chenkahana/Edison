@@ -74,6 +74,13 @@ struct SettingsView: View {
         }
     }
 
+    /// The pane the detail shows: the selection when it survives the search filter, otherwise the first
+    /// match, so searching never leaves the detail on a pane the sidebar no longer lists.
+    private var effectiveSelectedPane: SettingsPane {
+        if let selectedPane, filteredPanes.contains(selectedPane) { return selectedPane }
+        return filteredPanes.first ?? .general
+    }
+
     private var shortcutIssues: [ShortcutAction: [ShortcutValidationIssue]] {
         ShortcutValidator.validationIssues(for: editableShortcuts)
     }
@@ -83,6 +90,12 @@ struct SettingsView: View {
             VStack(spacing: HubTheme.Space.x3) {
                 TextField("Search Settings", text: $searchQuery)
                     .textFieldStyle(.roundedBorder)
+                    .onSubmit {
+                        // Return jumps to the top match, as Spotlight does.
+                        if let first = filteredPanes.first {
+                            selectedPane = first
+                        }
+                    }
 
                 List(filteredPanes, selection: $selectedPane) { pane in
                     Label(pane.title, systemImage: pane.icon)
@@ -112,7 +125,7 @@ struct SettingsView: View {
             .frame(minWidth: 240)
         } detail: {
             ScrollView {
-                detailView(for: selectedPane ?? filteredPanes.first ?? .general)
+                detailView(for: effectiveSelectedPane)
                     .padding(HubTheme.Space.x5)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
             }
@@ -134,6 +147,12 @@ struct SettingsView: View {
         .onChange(of: selectedPane) { _, newValue in
             guard let newValue else { return }
             lastPaneRaw = newValue.rawValue
+        }
+        .onChange(of: searchQuery) { _, _ in
+            // Keep the sidebar selection on a pane the filter still shows, and re-select the top
+            // match when results return after the selection was cleared by an empty filter.
+            if let selectedPane, filteredPanes.contains(selectedPane) { return }
+            self.selectedPane = filteredPanes.first
         }
         .onChange(of: editableSettings) { _, newValue in
             guard !isBootstrapping else { return }

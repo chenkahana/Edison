@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.16 — unreleased
+
+### Editor
+- The editor window can no longer reopen smaller than its 920×620 minimum. A window size saved by an older build used to restore exactly as saved, crushing the toolbar and wrapping the size readout one character per line.
+- When the window is too narrow for everything, Save, Add to History and Copy move into a "More actions" menu instead of being crushed.
+
+### Settings
+- Searching Settings follows the results: if the pane you're on is filtered out, the detail switches to the top match, and Return in the search field jumps to it.
+
 ## 2.2.15 — 2026-12-08
 
 ### Editor
