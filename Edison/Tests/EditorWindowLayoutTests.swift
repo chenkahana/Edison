@@ -74,7 +74,9 @@ struct EditorWindowLayoutTests {
         let host = NSHostingView(rootView: EditorWindowView().environmentObject(appState))
         host.frame = NSRect(origin: .zero, size: size)
         host.appearance = NSAppearance(named: appearance)
-        let window = NSWindow(contentRect: host.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        // Borderless: a titled window enforces a minimum width, which would silently widen the
+        // 668 pt case (as it did to 711 pt) and fake the proof.
+        let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = host.appearance
         window.contentView = host
         window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
@@ -82,6 +84,7 @@ struct EditorWindowLayoutTests {
         // Let SwiftUI lay out and the canvas image load before the snapshot.
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))
         host.layoutSubtreeIfNeeded()
+        try #require(host.bounds.size == size, "host resized from \(size) to \(host.bounds.size)")
         let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: rep)
         let data = try #require(rep.representation(using: .png, properties: [:]))

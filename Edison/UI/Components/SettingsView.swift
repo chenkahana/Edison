@@ -149,10 +149,10 @@ struct SettingsView: View {
             lastPaneRaw = newValue.rawValue
         }
         .onChange(of: searchQuery) { _, _ in
-            // Keep the sidebar selection on a pane the filter still shows.
-            if let selectedPane, !filteredPanes.contains(selectedPane) {
-                self.selectedPane = filteredPanes.first
-            }
+            // Keep the sidebar selection on a pane the filter still shows, and re-select the top
+            // match when results return after the selection was cleared by an empty filter.
+            if let selectedPane, filteredPanes.contains(selectedPane) { return }
+            self.selectedPane = filteredPanes.first
         }
         .onChange(of: editableSettings) { _, newValue in
             guard !isBootstrapping else { return }
