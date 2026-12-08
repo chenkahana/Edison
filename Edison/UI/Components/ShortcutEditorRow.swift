@@ -81,7 +81,10 @@ final class KeyRecorderField: NSView {
     private var isRecording = false
     private var monitor: Any?
 
-    override var acceptsFirstResponder: Bool { true }
+    /// Only a click starts recording. Without this, a window that opens on the Shortcuts pane hands the first recorder
+    /// the initial focus and the next key press rebinds Open Hub (#127).
+    private var armedByClick = false
+    override var acceptsFirstResponder: Bool { armedByClick }
 
     deinit {
         removeMonitor()
@@ -118,7 +121,9 @@ final class KeyRecorderField: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        armedByClick = true
         window?.makeFirstResponder(self)
+        armedByClick = false
     }
 
     override func becomeFirstResponder() -> Bool {
