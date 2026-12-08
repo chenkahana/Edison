@@ -104,9 +104,29 @@ final class WindowRouter {
         // closing one doesn't drop the policy out from under the other.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
-        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        let handled = NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
         DispatchQueue.main.async { [weak self] in
             self?.trackSettingsWindowIfNeeded()
+        }
+        // From a hotkey or a notification (no click) the action can find no target and open nothing (#131). If
+        // no Settings window shows up, press the app menu's own Settings… item, which always works.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.trackSettingsWindowIfNeeded()
+            if !handled || self.settingsWindow == nil { self.performSettingsMenuItem() }
+        }
+    }
+
+    private func performSettingsMenuItem() {
+        guard let main = NSApp.mainMenu else { return }
+        for top in main.items {
+            guard let submenu = top.submenu else { continue }
+            for (index, item) in submenu.items.enumerated()
+            where item.keyEquivalent == "," && item.keyEquivalentModifierMask.contains(.command) && item.isEnabled {
+                submenu.performActionForItem(at: index)
+                DispatchQueue.main.async { [weak self] in self?.trackSettingsWindowIfNeeded() }
+                return
+            }
         }
     }
 
