@@ -23,7 +23,8 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: write       # create the release, push the dating branch
+  pull-requests: write  # open and auto-merge the dating pull request
 
 defaults:
   run:
@@ -106,18 +107,28 @@ jobs:
 
       - name: Date an unreleased changelog section
         # An unreleased newest section ships as its version; stamp the heading with today (UTC) so the next
-        # release moves on. The push goes straight to main and skips CI: only CHANGELOG.md changes. A failed
-        # push does not stop the release; it leaves dating to a person, with a warning. Same guard as Publish:
-        # a dry run or a dispatched branch checkout must never push to main.
+        # release moves on. Branch rules require checks on main, so the stamp goes through a pull request with
+        # auto-merge, which squash-merges itself once CI passes (the same mechanism Dependabot uses). A failure
+        # here only warns: the release still ships and a person can date the section by hand. Same guard as
+        # Publish: a dry run or a dispatched branch checkout must never touch main.
         if: ${{ env.DATE_UNRELEASED == '1' && !inputs.dry_run && github.ref == 'refs/heads/main' }}
+        env:
+          GH_REPO: ${{ github.repository }}
         run: |
           sed -i '' "s|^## $VERSION — unreleased\$|## $VERSION — $(date -u +%F)|" CHANGELOG.md
+          branch="changelog/date-$VERSION"
+          git checkout -b "$branch"
           git -c user.name='github-actions[bot]' \
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -qam "CHANGELOG: date the $VERSION section [skip ci]"
+            commit -qam "CHANGELOG: date the $VERSION section"
           gh auth setup-git
-          git push origin HEAD:main \
-            || echo "::warning::Could not push the dated changelog; date the $VERSION section by hand"
+          {
+            git push -u origin "$branch"
+            gh pr create --base main --head "$branch" \
+              --title "CHANGELOG: date the $VERSION section" \
+              --body "Release v$VERSION shipped with this section still unreleased; the Release workflow stamps the date. Merges itself once CI is green."
+            gh pr merge "$branch" --auto --squash --delete-branch
+          } || echo "::warning::Could not open the dating pull request; date the $VERSION section by hand"
 
       - name: Select the newest Xcode 27
         run: |
