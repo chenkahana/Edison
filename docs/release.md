@@ -40,11 +40,13 @@ arrive in the app.
 - If CHANGELOG.md's newest section, `## X.Y.Z — YYYY-MM-DD`, is newer than every `v*` tag, the release is that
   version, with that section as its notes. So a pull request with user-visible changes adds a new section at the top
   (the next patch, or a minor version for a feature).
+- A newest section marked `unreleased` ships too, as its version: the workflow stamps the heading with the release
+  date (UTC) and pushes that commit straight to main, so nobody dates sections by hand. The stamp commit skips CI
+  and cannot trigger another release (CHANGELOG.md is not an app path).
 - Otherwise the release is the next patch after the newest tag (2.2 → 2.2.1 → 2.2.2), with the commit's subject as
   its notes.
-- A newest section still marked `unreleased` stops the release: give it the date.
 - The build number (`CFBundleVersion`, which Sparkle compares) is the release time in UTC, `YYYYMMDDHHMM`, so each
-  release is newer than the last. CI never edits CHANGELOG.md.
+  release is newer than the last.
 
 To build, sign and notarize without publishing, run the workflow by hand (Actions › Release › Run workflow) with
 `dry_run` checked, the default. The DMG and appcast are kept as a workflow artifact for three days. Running it with
