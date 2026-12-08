@@ -129,7 +129,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.minSize = NSSize(width: 920, height: 620)
         window.center()
         window.setFrameAutosaveName("EdisonScreenshotEditor")
+        // AppKit restores the autosaved frame without applying minSize, so a frame saved by a build
+        // before the 920x620 minimum existed comes back too small and the toolbar crushes.
+        window.setFrame(Self.clampedEditorFrame(window.frame, minSize: window.minSize), display: false)
         editorWindow = window
+    }
+
+    /// Grows a restored editor frame up to the window minimum. Height grows upward so the title bar
+    /// stays where the user left it.
+    static func clampedEditorFrame(_ frame: NSRect, minSize: NSSize) -> NSRect {
+        guard frame.width < minSize.width || frame.height < minSize.height else { return frame }
+        let size = NSSize(width: max(frame.width, minSize.width), height: max(frame.height, minSize.height))
+        return NSRect(x: frame.minX, y: frame.maxY - size.height, width: size.width, height: size.height)
     }
 
     /// New installs get one welcome window. Anyone with history already knows Edison, so they never see it.
