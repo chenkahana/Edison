@@ -107,8 +107,9 @@ jobs:
       - name: Date an unreleased changelog section
         # An unreleased newest section ships as its version; stamp the heading with today (UTC) so the next
         # release moves on. The push goes straight to main and skips CI: only CHANGELOG.md changes. A failed
-        # push does not stop the release; it leaves dating to a person, with a warning.
-        if: ${{ env.DATE_UNRELEASED == '1' }}
+        # push does not stop the release; it leaves dating to a person, with a warning. Same guard as Publish:
+        # a dry run or a dispatched branch checkout must never push to main.
+        if: ${{ env.DATE_UNRELEASED == '1' && !inputs.dry_run && github.ref == 'refs/heads/main' }}
         run: |
           sed -i '' "s|^## $VERSION — unreleased\$|## $VERSION — $(date -u +%F)|" CHANGELOG.md
           git -c user.name='github-actions[bot]' \
