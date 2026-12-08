@@ -1203,7 +1203,15 @@ private final class SelectionOverlayView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
 
-        if let snapshot {
+        // Draw the CGImage straight into the context. NSImage.draw(in:) snaps the destination to integral
+        // points, which lands a few backing pixels off on a scaled (@2x) secondary display and misaligns the
+        // frozen frame with the live screen inside the selection cutout (GitHub #130).
+        if let frozenCGImage, let context = NSGraphicsContext.current?.cgContext {
+            context.saveGState()
+            context.interpolationQuality = .high
+            context.draw(frozenCGImage, in: bounds)
+            context.restoreGState()
+        } else if let snapshot {
             snapshot.draw(in: bounds)
         } else {
             NSColor.black.setFill()
