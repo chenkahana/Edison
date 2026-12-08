@@ -10,14 +10,12 @@
 
 ### Settings
 - Opening Settings on Keyboard Shortcuts no longer starts recording the Open Hub shortcut. A shortcut records only after you click it.
+- The Open Settings shortcut opens Settings every time. If macOS ignored the first request (it can when nothing was
+  clicked), Edison now presses the menu's Settings… item itself.
 
 ### Capture
 - Area capture on a secondary Retina display no longer shows the frozen screen a few pixels off from the real
   screen inside the selection; the frozen frame is drawn pixel-aligned now. (GitHub #130)
-
-### Settings
-- The Open Settings shortcut opens Settings every time. If macOS ignored the first request (it can when nothing was
-  clicked), Edison now presses the menu's Settings… item itself.
 
 ### Shortcuts
 - Shortcut labels in Settings and the status-bar menu now read like Mac menus ("V") even when a Hebrew, Arabic
