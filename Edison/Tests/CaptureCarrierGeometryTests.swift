@@ -226,4 +226,34 @@ struct CaptureCarrierGeometryTests {
         #expect(abs(fitted.width / fitted.height - imageSize.width / imageSize.height) < 0.001)
     }
 }
+
+struct CaptureCarrierPlanTests {
+    @Test("Reduce Motion never starts a carrier, even when everything else is available")
+    func reduceMotionIsFadeOnly() {
+        #expect(CaptureCarrierPlan.route(reduceMotion: true, startAvailable: true, targetOnSameDisplay: true) == .fadeOnly)
+    }
+
+    @Test("A missing start rect falls back to fade")
+    func missingStartIsFadeOnly() {
+        #expect(CaptureCarrierPlan.route(reduceMotion: false, startAvailable: false, targetOnSameDisplay: true) == .fadeOnly)
+    }
+
+    @Test("A target on another display skips the carrier and fades instead")
+    func crossDisplayTargetIsFadeOnly() {
+        #expect(CaptureCarrierPlan.route(reduceMotion: false, startAvailable: true, targetOnSameDisplay: false) == .fadeOnly)
+    }
+
+    @Test("Normal motion with a start and a same-display target runs the carrier")
+    func normalMotionRunsCarrier() {
+        #expect(CaptureCarrierPlan.route(reduceMotion: false, startAvailable: true, targetOnSameDisplay: true) == .carrier)
+    }
+
+    @Test("Spec durations: fallback fade 0.2 s, chrome 0.12 s, HUD 0.15 s, editor close 0.15 s")
+    func durations() {
+        #expect(CaptureCarrierPlan.fadeInDuration == 0.2)
+        #expect(CaptureCarrierPlan.chromeFadeDuration == 0.12)
+        #expect(CaptureCarrierPlan.messageHUDFadeDuration == 0.15)
+        #expect(CaptureCarrierPlan.editorCloseFadeDuration == 0.15)
+    }
+}
 #endif

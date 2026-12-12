@@ -116,3 +116,33 @@ enum CaptureCarrierGeometry {
         canvasRect.offsetBy(dx: canvasOriginInWindow.x, dy: canvasOriginInWindow.y)
     }
 }
+
+// MARK: - CaptureCarrierPlan
+//
+// Decisions the coordinator makes before any motion starts. Kept pure so the Reduce Motion fallback and
+// the cross-display skip are pinned by deterministic tests (`CaptureCarrierGeometryTests`).
+
+enum CaptureCarrierPlan {
+    enum Route: Equatable {
+        /// The carrier lifts and travels on its display.
+        case carrier
+        /// Nothing travels: the thumbnail or editor fades in, opacity only.
+        case fadeOnly
+    }
+
+    /// Reduce Motion: nothing travels. A missing start rect or a target on another display (a screen or
+    /// display change) also falls back to the fade, so the carrier never draws off its own display.
+    static func route(reduceMotion: Bool, startAvailable: Bool, targetOnSameDisplay: Bool) -> Route {
+        guard !reduceMotion, startAvailable, targetOnSameDisplay else { return .fadeOnly }
+        return .carrier
+    }
+
+    /// Opacity-only fade for the Reduce Motion flow and for fallbacks.
+    static let fadeInDuration: TimeInterval = 0.2
+    /// The editor's chrome fades in over the last part of the travel.
+    static let chromeFadeDuration: TimeInterval = 0.12
+    /// Permission and failure HUD fade in and out, instead of cutting.
+    static let messageHUDFadeDuration: TimeInterval = 0.15
+    /// Editor close.
+    static let editorCloseFadeDuration: TimeInterval = 0.15
+}

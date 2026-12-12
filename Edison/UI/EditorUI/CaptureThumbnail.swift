@@ -12,7 +12,16 @@ final class CaptureThumbnail {
     private var panel: NSPanel?
     private var dismissTimer: Timer?
 
-    func show(pngData: Data, fileName: String, on screen: NSScreen?, onOpen: @escaping () -> Void) {
+    /// The frame `show` would use for this capture on `screen`. The carrier lands on it.
+    static func frame(pngData: Data, on screen: NSScreen?) -> CGRect? {
+        guard let image = NSImage(data: pngData),
+              let screen = screen ?? NSScreen.main else { return nil }
+        return CaptureCarrierGeometry.thumbnailFrame(visibleFrame: screen.visibleFrame, imageSize: image.size)
+    }
+
+    /// `fadeIn` is the opacity-only path (Reduce Motion, or no carrier). A carrier landing shows the
+    /// thumbnail at full opacity the frame it lands, so `fadeIn` stays false there.
+    func show(pngData: Data, fileName: String, on screen: NSScreen?, fadeIn: Bool = false, onOpen: @escaping () -> Void) {
         close()
         guard let image = NSImage(data: pngData),
               let screen = screen ?? NSScreen.main,
@@ -41,7 +50,16 @@ final class CaptureThumbnail {
             if hovering { self?.dismissTimer?.invalidate() } else { self?.scheduleDismiss() }
         }
         panel.contentView = view
+        if fadeIn {
+            panel.alphaValue = 0
+        }
         panel.orderFrontRegardless()
+        if fadeIn {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = CaptureCarrierPlan.fadeInDuration
+                panel.animator().alphaValue = 1
+            }
+        }
         self.panel = panel
         scheduleDismiss()
     }

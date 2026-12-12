@@ -279,13 +279,14 @@ final class AppState: ObservableObject {
         captureCoordinator.presentError = { [weak self] error, title in
             self?.present(error: error, title: title)
         }
-        captureCoordinator.showThumbnail = { [weak self] session, pngData, displayID in
+        captureCoordinator.showThumbnail = { [weak self] session, pngData, displayID, fadeIn in
             guard let self else { return }
             let screen = NSScreen.screens.first {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
             }
-            self.captureThumbnail.show(pngData: pngData, fileName: session.draft.fileNameHint, on: screen) { [weak self] in
-                self?.captureCoordinator.openEditor(for: session.duplicateForEditing())
+            self.captureThumbnail.show(pngData: pngData, fileName: session.draft.fileNameHint, on: screen, fadeIn: fadeIn) { [weak self] in
+                // A click on the thumbnail carries it from the thumbnail's frame to the editor canvas.
+                self?.captureCoordinator.openEditor(for: session.duplicateForEditing(), from: .thumbnail)
             }
         }
         captureCoordinator.requestScreenRecordingAccess = { [weak self] in

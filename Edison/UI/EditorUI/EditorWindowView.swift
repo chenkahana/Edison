@@ -452,6 +452,7 @@ private struct EditorSessionView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: HubTheme.Radius.card, style: .continuous))
             .simultaneousGesture(magnifyGesture)
+            .background(EditorCanvasFrameReporter())
         }
     }
 
@@ -1185,6 +1186,20 @@ private extension ScreenshotResizeHandle {
         case .bottomLeading: return .bottomLeft
         case .bottomTrailing: return .bottomRight
         case .arrowStart, .arrowEnd: return nil
+        }
+    }
+}
+
+/// Publishes the canvas frame to `EditorCanvasFrame` (CK-247), so the capture carrier can travel to the
+/// fitted image rectangle. Reports in global SwiftUI space; `WindowRouter.editorCanvasScreenRect` converts it.
+private struct EditorCanvasFrameReporter: View {
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onAppear { EditorCanvasFrame.current = proxy.frame(in: .global) }
+                .onChange(of: proxy.frame(in: .global)) { _, frame in
+                    EditorCanvasFrame.current = frame
+                }
         }
     }
 }
