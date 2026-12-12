@@ -17,7 +17,6 @@ import Testing
 // Output. Each run prints one line starting with `CARRIER_MOTION_JSON` to the test log. When
 // `$EDISON_UI_ARTIFACTS` is set, the same JSON is written to `carrier-motion.json` there.
 
-@MainActor
 struct CarrierMotionComparisonTests {
     // Planted inputs, in global AppKit points on a synthetic 1440x900 display.
     static let display = CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -73,6 +72,7 @@ struct CarrierMotionComparisonTests {
     // MARK: Normal landing and mid-flight retarget
 
     @Test("Normal landing: shipped spring, settle spring and monotone curve from the same planted rects")
+    @MainActor
     func normalLanding() {
         let shipped = Self.measure(curve: .comparisonSpringShipped, retargetTo: nil)
         let settle = Self.measure(curve: .comparisonSpringSettle, retargetTo: nil)
@@ -94,6 +94,7 @@ struct CarrierMotionComparisonTests {
     }
 
     @Test("Mid-flight retarget at 8 frames: the same comparison, with velocity and gap at the retarget")
+    @MainActor
     func midFlightRetarget() {
         let shipped = Self.measure(curve: .comparisonSpringShipped, retargetTo: Self.canvas)
         let settle = Self.measure(curve: .comparisonSpringSettle, retargetTo: Self.canvas)
@@ -111,6 +112,7 @@ struct CarrierMotionComparisonTests {
 
     // MARK: Measurement
 
+    @MainActor
     static func measure(curve: CaptureCarrier.TravelCurve, retargetTo canvas: CGRect?) -> Measurement {
         _ = NSApplication.shared
         let carrier = CaptureCarrier()
@@ -124,7 +126,6 @@ struct CarrierMotionComparisonTests {
         // First leg: from the selection toward the thumbnail, sampled on the 60 Hz grid plus the exact duration.
         pause(layer, at: 0)
         carrier.travel(toGlobal: thumbnail, curve: curve) {}
-        let legEnd = canvas == nil ? thumbnailCenter : retargetTime
         var grid = (0...Int(sampleWindow * frameRate)).map { Double($0) / frameRate }
         grid.append(duration)
         let firstTimes = Array(Set(grid)).sorted().filter { canvas == nil || $0 <= retargetTime + 1e-9 }
@@ -236,6 +237,7 @@ struct CarrierMotionComparisonTests {
 
     // MARK: Layer driving
 
+    @MainActor
     private static func pause(_ layer: CALayer, at time: Double) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -245,6 +247,7 @@ struct CarrierMotionComparisonTests {
         CATransaction.flush()
     }
 
+    @MainActor
     private static func sample(_ layer: CALayer, at time: Double, display: CGRect) -> (c: CGPoint, bounds: CGSize, ok: Bool, time: Double) {
         pause(layer, at: time)
         guard let presented = layer.presentation() else {
@@ -265,6 +268,7 @@ struct CarrierMotionComparisonTests {
         ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).squareRoot()
     }
 
+    @MainActor
     private static func name(of curve: CaptureCarrier.TravelCurve) -> String {
         switch curve {
         case .monotoneBezier: "monotoneBezier0.28s"
@@ -277,6 +281,7 @@ struct CarrierMotionComparisonTests {
         (value * 1000).rounded() / 1000
     }
 
+    @MainActor
     private static func syntheticImage(width: Int, height: Int) -> CGImage? {
         guard let context = CGContext(
             data: nil,
