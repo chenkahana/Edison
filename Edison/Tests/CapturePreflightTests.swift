@@ -5,6 +5,7 @@ import Foundation
 #if canImport(Testing)
 import ScreenCaptureKit
 import Testing
+@testable import Edison
 
 /// Preflight only, synthetic content only. It records whether this runner can see a synthetic on-screen
 /// overlay through ScreenCaptureKit. It asserts nothing: a refusal, a timeout or a missing overlay is the
