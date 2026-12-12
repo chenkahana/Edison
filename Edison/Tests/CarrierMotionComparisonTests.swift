@@ -149,8 +149,9 @@ struct CarrierMotionComparisonTests {
         var retargetStart = CGPoint.zero
         if let canvas {
             // Retarget at the same frame for every curve. The new travel starts from the presented position.
-            let before = sample(layer, at: retargetTime, display: display)
+            // Sample one frame earlier first: sampling moves the paused clock, so `before` must be the last read.
             let beforeFrame = sample(layer, at: retargetTime - 1 / frameRate, display: display)
+            let before = sample(layer, at: retargetTime, display: display)
             retargetStart = before.c
             carrier.travel(toGlobal: canvas, curve: curve) {}
             let afterStart = sample(layer, at: retargetTime, display: display)
