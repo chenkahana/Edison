@@ -49,6 +49,8 @@ final class CaptureCarrier {
     /// Read by tests: the overlay's capture exclusion and click-through settings.
     var panelSharingType: NSWindow.SharingType? { panel?.sharingType }
     var panelIgnoresMouseEvents: Bool? { panel?.ignoresMouseEvents }
+    /// Read by the capture preflight: the overlay's window number, to look for it in ScreenCaptureKit's window list.
+    var panelWindowNumber: Int? { panel?.windowNumber }
 
     /// The carrier's rect right now, in global AppKit space: the presentation value while it moves. A swipe
     /// that starts mid-travel slides the thumbnail out from here.
