@@ -5,8 +5,8 @@ import AppKit
 /// The capture is already in history, so dismissing loses nothing.
 @MainActor
 final class CaptureThumbnail {
-    private static let width: CGFloat = 200
-    private static let margin: CGFloat = 20
+    /// Size and inset come from `CaptureCarrierGeometry`, so the carrier lands on the frame shown here.
+    private static let margin = CaptureCarrierGeometry.thumbnailMargin
     private static let lifetime: TimeInterval = 5
 
     private var panel: NSPanel?
@@ -14,16 +14,11 @@ final class CaptureThumbnail {
 
     func show(pngData: Data, fileName: String, on screen: NSScreen?, onOpen: @escaping () -> Void) {
         close()
-        guard let image = NSImage(data: pngData), image.size.width > 0, image.size.height > 0,
-              let screen = screen ?? NSScreen.main else { return }
+        guard let image = NSImage(data: pngData),
+              let screen = screen ?? NSScreen.main,
+              let frame = CaptureCarrierGeometry.thumbnailFrame(visibleFrame: screen.visibleFrame, imageSize: image.size)
+        else { return }
 
-        let height = min(Self.width * image.size.height / image.size.width, Self.width * 1.5)
-        let frame = NSRect(
-            x: screen.visibleFrame.maxX - Self.width - Self.margin,
-            y: screen.visibleFrame.minY + Self.margin,
-            width: Self.width,
-            height: height
-        )
         let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.level = .floating
         panel.isReleasedWhenClosed = false

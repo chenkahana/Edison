@@ -1,0 +1,118 @@
+import CoreGraphics
+
+// MARK: - CaptureCarrierGeometry
+//
+// Coordinate math for the capture carrier (CK-247, motion slice E1): one captured image travels
+// selection -> floating thumbnail -> editor canvas. This file is pure geometry with no AppKit or
+// SwiftUI calls, so every rule the carrier relies on is pinned by deterministic tests
+// (`CaptureCarrierGeometryTests`).
+//
+// Spaces used below:
+// - Global AppKit: bottom-left origin, points, all displays. Selections and thumbnail frames use it.
+// - Display-local, bottom-left: the overlay window covers one display's frame, so a global rect becomes
+//   `rect - displayFrame.origin` in the overlay's own layer. Captured image pixels are top-down; that
+//   flip stays in `CaptureGeometry.pixelRect`.
+// - Canvas: the editor canvas's own space (top-left origin, points), as used by
+//   `EditorViewportTransform`.
+//
+// Ownership: `CaptureCoordinator` owns capture state; `CaptureThumbnail` owns the thumbnail panel and
+// reads its size and margin from here. The carrier overlay, when it lands, is owned by the coordinator
+// and only asks this file for frames.
+
+enum CaptureCarrierGeometry {
+    /// Thumbnail width, margin from the visible frame, and the tallest the thumbnail may get, as a
+    /// multiple of its width. `CaptureThumbnail` uses these values, so the carrier lands on the frame
+    /// the thumbnail really shows.
+    static let thumbnailWidth: CGFloat = 200
+    static let thumbnailMargin: CGFloat = 20
+    static let thumbnailMaxHeightRatio: CGFloat = 1.5
+
+    /// A selection whose shorter side is under this starts at thumbnail size instead of its own size.
+    static let minimumStartSide: CGFloat = 40
+
+    // MARK: Thumbnail
+
+    /// Size of the floating thumbnail for an image of `imageSize`, or nil when the image has no area.
+    static func thumbnailSize(imageSize: CGSize) -> CGSize? {
+        guard imageSize.width > 0, imageSize.height > 0 else { return nil }
+        let height = min(
+            thumbnailWidth * imageSize.height / imageSize.width,
+            thumbnailWidth * thumbnailMaxHeightRatio
+        )
+        return CGSize(width: thumbnailWidth, height: height)
+    }
+
+    /// The thumbnail's frame in global AppKit space: bottom-right of the display's visible frame
+    /// (clear of the menu bar, Dock and notch area), inset by `thumbnailMargin`.
+    static func thumbnailFrame(visibleFrame: CGRect, imageSize: CGSize) -> CGRect? {
+        guard let size = thumbnailSize(imageSize: imageSize) else { return nil }
+        return CGRect(
+            x: visibleFrame.maxX - size.width - thumbnailMargin,
+            y: visibleFrame.minY + thumbnailMargin,
+            width: size.width,
+            height: size.height
+        )
+    }
+
+    // MARK: Carrier start
+
+    /// Where the carrier starts, in global AppKit space. Normally the selection itself, so the first
+    /// frame shows the same pixels under it. When the shorter side is under `minimumStartSide`, the
+    /// carrier starts at thumbnail size, centred on the selection. It never shrinks a selection, so a
+    /// long thin strip keeps its own size.
+    static func startFrame(selection: CGRect) -> CGRect {
+        let rect = selection.standardized
+        guard min(rect.width, rect.height) < minimumStartSide,
+              rect.width > 0, rect.height > 0,
+              let thumbnail = thumbnailSize(imageSize: rect.size) else {
+            return rect
+        }
+        let size = CGSize(width: max(rect.width, thumbnail.width), height: max(rect.height, thumbnail.height))
+        return CGRect(
+            x: rect.midX - size.width / 2,
+            y: rect.midY - size.height / 2,
+            width: size.width,
+            height: size.height
+        )
+    }
+
+    // MARK: Display-local conversion
+
+    /// `rect` (global AppKit) expressed in the overlay layer of the display at `displayFrame`:
+    /// origin at the display's bottom-left, so the overlay's own coordinates are `rect - origin`.
+    static func overlayLocalRect(_ rect: CGRect, displayFrame: CGRect) -> CGRect {
+        rect.standardized.offsetBy(dx: -displayFrame.minX, dy: -displayFrame.minY)
+    }
+
+    /// Scale of the carrier's layer contents: cropped pixels per point of the selection. A Retina
+    /// display gives 2.0 and a 1x display 1.0; the carrier draws the same pixels at the same size.
+    static func carrierContentsScale(cropPixelWidth: Int, selectionPointWidth: CGFloat) -> CGFloat {
+        guard cropPixelWidth > 0, selectionPointWidth > 0 else { return 1 }
+        return CGFloat(cropPixelWidth) / selectionPointWidth
+    }
+
+    // MARK: Editor
+
+    /// The editor canvas's fitted image rectangle in canvas space at zoom `zoom`, with `padding` on each
+    /// side, as the editor draws it at zero scroll offset. Uses `EditorViewportTransform`, the transform
+    /// the editor draws with, so the carrier and the canvas can't disagree.
+    static func editorFittedRect(
+        imageSize: CGSize,
+        canvasSize: CGSize,
+        zoom: CGFloat = EditorZoom.defaultZoom,
+        padding: CGFloat
+    ) -> CGRect {
+        let transform = EditorViewportTransform(
+            viewportSize: canvasSize,
+            visibleImageRect: CGRect(origin: .zero, size: imageSize),
+            zoom: zoom,
+            padding: padding
+        )
+        return transform.displayRect
+    }
+
+    /// Moves a canvas-space rect into window space, given the canvas's origin inside the window.
+    static func windowRect(_ canvasRect: CGRect, canvasOriginInWindow: CGPoint) -> CGRect {
+        canvasRect.offsetBy(dx: canvasOriginInWindow.x, dy: canvasOriginInWindow.y)
+    }
+}
