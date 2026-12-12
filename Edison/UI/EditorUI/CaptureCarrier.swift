@@ -16,6 +16,17 @@ import QuartzCore
 
 @MainActor
 final class CaptureCarrier {
+    /// The travel curve. Production always uses `.monotoneBezier`. The two spring cases exist only so the
+    /// motion comparison can measure the spring this carrier shipped with (commit 88db894) against the
+    /// monotone curve, on the same layer, rects and retarget time. Nothing in the app selects them.
+    enum TravelCurve: Equatable {
+        case monotoneBezier
+        /// Spring (response 0.32, damping fraction 0.82) with the 0.28 s duration the carrier shipped with.
+        case comparisonSpringShipped
+        /// The same spring run to its own settling duration.
+        case comparisonSpringSettle
+    }
+
     enum Phase: Equatable {
         case idle
         case lifting
@@ -27,13 +38,17 @@ final class CaptureCarrier {
     private(set) var displayFrame: CGRect = .zero
 
     private var panel: NSPanel?
-    private var imageLayer: CALayer?
+    /// Readable by the motion comparison (`CarrierMotionComparisonTests`); only the carrier mutates it.
+    private(set) var imageLayer: CALayer?
     /// Incremented whenever the current motion is replaced or stopped, so stale completions do nothing.
     private var generation = 0
     /// Ran once when the current motion ends or is jumped to its end.
     private var pendingCompletion: (() -> Void)?
 
     var isActive: Bool { panel != nil }
+    /// Read by tests: the overlay's capture exclusion and click-through settings.
+    var panelSharingType: NSWindow.SharingType? { panel?.sharingType }
+    var panelIgnoresMouseEvents: Bool? { panel?.ignoresMouseEvents }
 
     /// The carrier's rect right now, in global AppKit space: the presentation value while it moves. A swipe
     /// that starts mid-travel slides the thumbnail out from here.
@@ -125,7 +140,7 @@ final class CaptureCarrier {
     /// Travel to `targetGlobal` on the bounded curve (`CarrierTiming`). Only position and bounds are
     /// animated; the shadow and lift scale go back to rest in the same transaction. `completion` runs when
     /// the carrier lands. Calling this again retargets from wherever the carrier is now.
-    func travel(toGlobal targetGlobal: CGRect, completion: @escaping () -> Void) {
+    func travel(toGlobal targetGlobal: CGRect, curve: TravelCurve = .monotoneBezier, completion: @escaping () -> Void) {
         guard let layer = imageLayer else { return }
         generation += 1
         let token = generation
@@ -140,15 +155,16 @@ final class CaptureCarrier {
         let fromBounds = layer.presentation()?.bounds ?? layer.bounds
         layer.removeAllAnimations()
 
-        let position = travelAnimation(keyPath: "position", from: NSValue(point: fromPosition), to: NSValue(point: endCenter))
-        let bounds = travelAnimation(keyPath: "bounds", from: NSValue(rect: fromBounds), to: NSValue(rect: endBounds))
+        let position = travelAnimation(keyPath: "position", from: NSValue(point: fromPosition), to: NSValue(point: endCenter), curve: curve)
+        let bounds = travelAnimation(keyPath: "bounds", from: NSValue(rect: fromBounds), to: NSValue(rect: endBounds), curve: curve)
         let fromTransform = layer.presentation()?.transform ?? layer.transform
         let transform = travelAnimation(
             keyPath: "transform",
             from: NSValue(caTransform3D: fromTransform),
-            to: NSValue(caTransform3D: CATransform3DIdentity)
+            to: NSValue(caTransform3D: CATransform3DIdentity),
+            curve: curve
         )
-        let shadow = travelAnimation(keyPath: "shadowOpacity", from: layer.presentation()?.shadowOpacity ?? layer.shadowOpacity, to: 0)
+        let shadow = travelAnimation(keyPath: "shadowOpacity", from: layer.presentation()?.shadowOpacity ?? layer.shadowOpacity, to: 0, curve: curve)
 
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
@@ -205,18 +221,31 @@ final class CaptureCarrier {
     /// One curve for every travel property: the bounded `CarrierTiming` curve over the approved 0.28 s.
     /// Monotone with no overshoot. It replaces the spring so the no-overshoot requirement holds (see
     /// `CarrierTiming`).
-    private func travelAnimation(keyPath: String, from: Any, to: Any) -> CABasicAnimation {
-        let animation = CABasicAnimation(keyPath: keyPath)
-        animation.fromValue = from
-        animation.toValue = to
-        animation.duration = CaptureCarrierPlan.travelDuration
-        animation.timingFunction = CAMediaTimingFunction(
-            controlPoints: Float(CarrierTiming.travelX1),
-            Float(CarrierTiming.travelY1),
-            Float(CarrierTiming.travelX2),
-            Float(CarrierTiming.travelY2)
-        )
-        return animation
+    private func travelAnimation(keyPath: String, from: Any, to: Any, curve: TravelCurve) -> CABasicAnimation {
+        switch curve {
+        case .monotoneBezier:
+            // The bounded `CarrierTiming` curve over the approved 0.28 s: monotone, no overshoot.
+            let animation = CABasicAnimation(keyPath: keyPath)
+            animation.fromValue = from
+            animation.toValue = to
+            animation.duration = CaptureCarrierPlan.travelDuration
+            animation.timingFunction = CAMediaTimingFunction(
+                controlPoints: Float(CarrierTiming.travelX1),
+                Float(CarrierTiming.travelY1),
+                Float(CarrierTiming.travelX2),
+                Float(CarrierTiming.travelY2)
+            )
+            return animation
+        case .comparisonSpringShipped, .comparisonSpringSettle:
+            let spring = CASpringAnimation(keyPath: keyPath)
+            spring.fromValue = from
+            spring.toValue = to
+            spring.mass = 1
+            spring.stiffness = CGFloat(CarrierTiming.springStiffness)
+            spring.damping = CGFloat(CarrierTiming.springDamping)
+            spring.duration = curve == .comparisonSpringShipped ? CaptureCarrierPlan.travelDuration : spring.settlingDuration
+            return spring
+        }
     }
 }
 

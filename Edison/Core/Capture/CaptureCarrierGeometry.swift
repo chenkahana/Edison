@@ -193,6 +193,12 @@ enum CarrierTiming {
         progress(at: time, x1: travelX1, y1: travelY1, x2: travelX2, y2: travelY2)
     }
 
+    /// The approved spring token for the comparison only: response 0.32 s, damping fraction 0.82, mass 1.
+    static let springResponse: Double = 0.32
+    static let springDampingFraction: Double = 0.82
+    static var springStiffness: Double { pow(2 * Double.pi / springResponse, 2) }
+    static var springDamping: Double { 2 * springDampingFraction * springStiffness.squareRoot() }
+
     /// Fraction of the travel that an underdamped spring overshoots by: exp(-pi * z / sqrt(1 - z^2)).
     /// Zero at or above critical damping (z >= 1).
     static func springOvershootFraction(dampingFraction z: Double) -> Double {
