@@ -39,10 +39,10 @@ struct CapturePreflightTests {
         // Control: an ordinary window at the same size, sharing left at its default. If the control is listed and
         // the overlay is not, the overlay's exclusion (sharingType none) explains the absence.
         let controlRect = CGRect(x: displayFrame.minX + 400, y: displayFrame.minY + 100, width: 120, height: 80)
-        let control = NSPanel(contentRect: controlRect, styleMask: [.borderless, .nonactivating],
+        let control = NSPanel(contentRect: controlRect, styleMask: [NSWindow.StyleMask.borderless, NSWindow.StyleMask.nonactivatingPanel],
                               backing: .buffered, defer: false)
-        control.backgroundColor = .systemRed
-        control.level = .floating
+        control.backgroundColor = NSColor.systemRed
+        control.level = NSWindow.Level.floating
         control.orderFrontRegardless()
         let controlNumber = control.windowNumber
         let overlayVisible = carrier.panelIsVisible ?? false
