@@ -36,12 +36,24 @@ struct CapturePreflightTests {
         )
         let number = carrier.panelWindowNumber
 
+        // Control: an ordinary window at the same size, sharing left at its default. If the control is listed and
+        // the overlay is not, the overlay's exclusion (sharingType none) explains the absence.
+        let controlRect = CGRect(x: displayFrame.minX + 400, y: displayFrame.minY + 100, width: 120, height: 80)
+        let control = NSPanel(contentRect: controlRect, styleMask: [.borderless, .nonactivating],
+                              backing: .buffered, defer: false)
+        control.backgroundColor = .systemRed
+        control.level = .floating
+        control.orderFrontRegardless()
+        let controlNumber = control.windowNumber
+        let overlayVisible = carrier.panelIsVisible ?? false
+
         let outcome: String = await withTaskGroup(of: String.self) { group in
             group.addTask {
                 do {
                     let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                     let listed = number.map { n in content.windows.contains { Int($0.windowID) == n } } ?? false
-                    return "ok displays=\(content.displays.count) windows=\(content.windows.count) overlayListed=\(listed)"
+                    let controlListed = content.windows.contains { Int($0.windowID) == controlNumber }
+                    return "ok displays=\(content.displays.count) windows=\(content.windows.count) overlayVisible=\(overlayVisible) overlayListed=\(listed) controlListed=\(controlListed)"
                 } catch {
                     return "error \(error)"
                 }
@@ -55,6 +67,7 @@ struct CapturePreflightTests {
             return first
         }
         carrier.cancel()
+        control.orderOut(nil)
         print("CAPTURE_PREFLIGHT access=\(access) screens=\(screens) mainScreen=\(mainPresent) overlayWindow=\(number.map(String.init) ?? "none") outcome=\(outcome)")
     }
 }
