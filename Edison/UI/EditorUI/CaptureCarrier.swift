@@ -153,18 +153,20 @@ final class CaptureCarrier {
 
         let fromPosition = layer.presentation()?.position ?? layer.position
         let fromBounds = layer.presentation()?.bounds ?? layer.bounds
+        // Read transform and shadow before removing animations, so a retarget starts from what is on screen.
+        let fromTransform = layer.presentation()?.transform ?? layer.transform
+        let fromShadow = layer.presentation()?.shadowOpacity ?? layer.shadowOpacity
         layer.removeAllAnimations()
 
         let position = travelAnimation(keyPath: "position", from: NSValue(point: fromPosition), to: NSValue(point: endCenter), curve: curve)
         let bounds = travelAnimation(keyPath: "bounds", from: NSValue(rect: fromBounds), to: NSValue(rect: endBounds), curve: curve)
-        let fromTransform = layer.presentation()?.transform ?? layer.transform
         let transform = travelAnimation(
             keyPath: "transform",
             from: NSValue(caTransform3D: fromTransform),
             to: NSValue(caTransform3D: CATransform3DIdentity),
             curve: curve
         )
-        let shadow = travelAnimation(keyPath: "shadowOpacity", from: layer.presentation()?.shadowOpacity ?? layer.shadowOpacity, to: 0, curve: curve)
+        let shadow = travelAnimation(keyPath: "shadowOpacity", from: fromShadow, to: 0, curve: curve)
 
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
