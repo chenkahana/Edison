@@ -23,13 +23,6 @@ final class CaptureCarrier {
         case landed
     }
 
-    /// Spec timings, in seconds.
-    static let liftDuration: CFTimeInterval = 0.12
-    static let travelDuration: CFTimeInterval = 0.28
-    /// HubTheme.Anim.spring: response 0.32, damping fraction 0.82, mass 1.
-    static let springResponse: Double = 0.32
-    static let springDampingFraction: Double = 0.82
-
     private(set) var phase: Phase = .idle
     private(set) var displayFrame: CGRect = .zero
 
@@ -42,13 +35,18 @@ final class CaptureCarrier {
 
     var isActive: Bool { panel != nil }
 
-    /// Spring constants that match `springResponse` / `springDampingFraction` for mass 1.
-    static var springStiffness: CGFloat {
-        CGFloat(pow(2 * Double.pi / springResponse, 2))
-    }
-
-    static var springDamping: CGFloat {
-        CGFloat(2 * springDampingFraction * sqrt(Double(springStiffness)))
+    /// The carrier's rect right now, in global AppKit space: the presentation value while it moves. A swipe
+    /// that starts mid-travel slides the thumbnail out from here.
+    var currentGlobalRect: CGRect? {
+        guard let layer = imageLayer else { return nil }
+        let presented = layer.presentation() ?? layer
+        let local = CGRect(
+            x: presented.position.x - presented.bounds.width / 2,
+            y: presented.position.y - presented.bounds.height / 2,
+            width: presented.bounds.width,
+            height: presented.bounds.height
+        )
+        return local.offsetBy(dx: displayFrame.minX, dy: displayFrame.minY)
     }
 
     // MARK: Start
@@ -111,7 +109,7 @@ final class CaptureCarrier {
         pendingCompletion = nil
 
         CATransaction.begin()
-        CATransaction.setAnimationDuration(Self.liftDuration)
+        CATransaction.setAnimationDuration(CaptureCarrierPlan.liftDuration)
         CATransaction.setCompletionBlock { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.generation == token, self.phase == .lifting else { return }
@@ -124,7 +122,7 @@ final class CaptureCarrier {
         CATransaction.commit()
     }
 
-    /// Travel to `targetGlobal` with the spring from `HubTheme.Anim.spring`. Only position and bounds are
+    /// Travel to `targetGlobal` on the bounded curve (`CarrierTiming`). Only position and bounds are
     /// animated; the shadow and lift scale go back to rest in the same transaction. `completion` runs when
     /// the carrier lands. Calling this again retargets from wherever the carrier is now.
     func travel(toGlobal targetGlobal: CGRect, completion: @escaping () -> Void) {
@@ -142,15 +140,15 @@ final class CaptureCarrier {
         let fromBounds = layer.presentation()?.bounds ?? layer.bounds
         layer.removeAllAnimations()
 
-        let position = springAnimation(keyPath: "position", from: NSValue(point: fromPosition), to: NSValue(point: endCenter))
-        let bounds = springAnimation(keyPath: "bounds", from: NSValue(rect: fromBounds), to: NSValue(rect: endBounds))
+        let position = travelAnimation(keyPath: "position", from: NSValue(point: fromPosition), to: NSValue(point: endCenter))
+        let bounds = travelAnimation(keyPath: "bounds", from: NSValue(rect: fromBounds), to: NSValue(rect: endBounds))
         let fromTransform = layer.presentation()?.transform ?? layer.transform
-        let transform = basicAnimation(
+        let transform = travelAnimation(
             keyPath: "transform",
             from: NSValue(caTransform3D: fromTransform),
             to: NSValue(caTransform3D: CATransform3DIdentity)
         )
-        let shadow = basicAnimation(keyPath: "shadowOpacity", from: layer.presentation()?.shadowOpacity ?? layer.shadowOpacity, to: 0)
+        let shadow = travelAnimation(keyPath: "shadowOpacity", from: layer.presentation()?.shadowOpacity ?? layer.shadowOpacity, to: 0)
 
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
@@ -204,23 +202,20 @@ final class CaptureCarrier {
         completion?()
     }
 
-    private func springAnimation(keyPath: String, from: Any, to: Any) -> CASpringAnimation {
-        let animation = CASpringAnimation(keyPath: keyPath)
-        animation.fromValue = from
-        animation.toValue = to
-        animation.mass = 1
-        animation.stiffness = Self.springStiffness
-        animation.damping = Self.springDamping
-        animation.duration = Self.travelDuration
-        return animation
-    }
-
-    private func basicAnimation(keyPath: String, from: Any, to: Any) -> CABasicAnimation {
+    /// One curve for every travel property: the bounded `CarrierTiming` curve over the approved 0.28 s.
+    /// Monotone with no overshoot. It replaces the spring so the no-overshoot requirement holds (see
+    /// `CarrierTiming`).
+    private func travelAnimation(keyPath: String, from: Any, to: Any) -> CABasicAnimation {
         let animation = CABasicAnimation(keyPath: keyPath)
         animation.fromValue = from
         animation.toValue = to
-        animation.duration = Self.travelDuration
-        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        animation.duration = CaptureCarrierPlan.travelDuration
+        animation.timingFunction = CAMediaTimingFunction(
+            controlPoints: Float(CarrierTiming.travelX1),
+            Float(CarrierTiming.travelY1),
+            Float(CarrierTiming.travelX2),
+            Float(CarrierTiming.travelY2)
+        )
         return animation
     }
 }

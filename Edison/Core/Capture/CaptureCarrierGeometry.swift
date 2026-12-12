@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 // MARK: - CaptureCarrierGeometry
 //
@@ -137,6 +138,10 @@ enum CaptureCarrierPlan {
         return .carrier
     }
 
+    /// Carrier lift and travel durations (spec: lift 0.12 s, emphasis travel 0.28 s).
+    static let liftDuration: TimeInterval = 0.12
+    static let travelDuration: TimeInterval = 0.28
+
     /// Opacity-only fade for the Reduce Motion flow and for fallbacks.
     static let fadeInDuration: TimeInterval = 0.2
     /// The editor's chrome fades in over the last part of the travel.
@@ -145,4 +150,53 @@ enum CaptureCarrierPlan {
     static let messageHUDFadeDuration: TimeInterval = 0.15
     /// Editor close.
     static let editorCloseFadeDuration: TimeInterval = 0.15
+}
+
+// MARK: - CarrierTiming
+//
+// The carrier's travel curve, evaluated in pure code so its no-overshoot property is tested, not assumed.
+//
+// Tradeoff (documented, not silently chosen): the approved token is HubTheme.Anim.spring (response 0.32,
+// damping fraction 0.82), and the approved motion must not overshoot. An underdamped spring at 0.82
+// overshoots by `springOvershootFraction(0.82)`, about 1.1% of the travel. Removing that overshoot needs
+// either a critically damped spring (damping fraction 1.0, a change to the approved token) or a bounded
+// curve that is not a spring. The carrier takes the second option: a monotone cubic bezier over the
+// approved 0.28 s. It keeps the approved duration and has no overshoot, but it has no spring velocity, so a
+// retarget mid-travel starts from the current position with a fresh curve.
+
+enum CarrierTiming {
+    /// cubic-bezier(0.33, 1, 0.68, 1) over `CaptureCarrierPlan.travelDuration`. Both y control points lie in
+    /// 0...1 and the endpoints are (0,0) and (1,1), so progress is monotone and never exceeds 1.
+    static let travelX1 = 0.33
+    static let travelY1 = 1.0
+    static let travelX2 = 0.68
+    static let travelY2 = 1.0
+
+    /// Eased progress in 0...1 for elapsed `time` in 0...1 of the duration.
+    static func progress(at time: Double, x1: Double, y1: Double, x2: Double, y2: Double) -> Double {
+        let t = min(max(time, 0), 1)
+        func coordinate(_ s: Double, _ p1: Double, _ p2: Double) -> Double {
+            let inverse = 1 - s
+            return 3 * inverse * inverse * s * p1 + 3 * inverse * s * s * p2 + s * s * s
+        }
+        // x(s) is monotone for control x values in 0...1, so bisection finds the parameter for `t`.
+        var low = 0.0
+        var high = 1.0
+        for _ in 0..<60 {
+            let middle = (low + high) / 2
+            if coordinate(middle, x1, x2) < t { low = middle } else { high = middle }
+        }
+        return coordinate((low + high) / 2, y1, y2)
+    }
+
+    static func travelProgress(at time: Double) -> Double {
+        progress(at: time, x1: travelX1, y1: travelY1, x2: travelX2, y2: travelY2)
+    }
+
+    /// Fraction of the travel that an underdamped spring overshoots by: exp(-pi * z / sqrt(1 - z^2)).
+    /// Zero at or above critical damping (z >= 1).
+    static func springOvershootFraction(dampingFraction z: Double) -> Double {
+        guard z < 1 else { return 0 }
+        return exp(-Double.pi * z / (1 - z * z).squareRoot())
+    }
 }

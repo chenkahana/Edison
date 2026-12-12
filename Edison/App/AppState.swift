@@ -289,6 +289,27 @@ final class AppState: ObservableObject {
                 self?.captureCoordinator.openEditor(for: session.duplicateForEditing(), from: .thumbnail)
             }
         }
+        captureCoordinator.thumbnailHold = { [weak self] session, pngData, displayID in
+            guard let self else { return }
+            let screen = NSScreen.screens.first {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+            }
+            // Clicks on the landing spot retarget the carrier; a right swipe takes the thumbnail from the carrier.
+            self.captureThumbnail.hold(
+                pngData: pngData,
+                fileName: session.draft.fileNameHint,
+                on: screen,
+                onOpen: { [weak self] in
+                    self?.captureCoordinator.openEditor(for: session.duplicateForEditing(), from: .thumbnail)
+                },
+                carrierRectForSwipe: { [weak self] in
+                    self?.captureCoordinator.thumbnailSwipedWhileHeld()
+                }
+            )
+        }
+        captureCoordinator.thumbnailReveal = { [weak self] frame in
+            self?.captureThumbnail.reveal(atGlobalFrame: frame)
+        }
         captureCoordinator.requestScreenRecordingAccess = { [weak self] in
             self?.requestScreenRecordingAccess()
         }

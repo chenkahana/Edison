@@ -1139,7 +1139,7 @@ private struct EditorWindowAccessor: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
+        let view = EditorWindowHoldView(frame: .zero)
         context.coordinator.attach(to: view)
         return view
     }
@@ -1200,6 +1200,24 @@ private struct EditorCanvasFrameReporter: View {
                 .onChange(of: proxy.frame(in: .global)) { _, frame in
                     EditorCanvasFrame.current = frame
                 }
+        }
+    }
+}
+
+/// Set by `WindowRouter.openEditor(startingHidden: true)` until `revealEditor`. While set, the editor's window
+/// is made transparent the moment this view joins it, which is before the window is ordered front (CK-247).
+@MainActor
+enum EditorWindowHold {
+    static var holdsHidden = false
+}
+
+/// The accessor's view. It runs `viewDidMoveToWindow` synchronously while the window is being assembled, so a
+/// held editor never gets a visible frame before its carrier lands.
+private final class EditorWindowHoldView: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if EditorWindowHold.holdsHidden {
+            window?.alphaValue = 0
         }
     }
 }

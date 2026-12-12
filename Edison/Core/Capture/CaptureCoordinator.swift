@@ -66,6 +66,12 @@ final class CaptureCoordinator: ObservableObject {
     /// Called to present an NSAlert for errors.
     var presentError: (Error, String) -> Void
 
+    /// Holds the thumbnail at its final frame while a carrier travels toward it (transparent; clicks and right
+    /// swipes on it are live). AppState wires this to `CaptureThumbnail.hold`.
+    var thumbnailHold: (ScreenshotSession, Data, CGDirectDisplayID?) -> Void = { _, _, _ in }
+    /// Reveals the held thumbnail. A non-nil frame moves it first. AppState wires this to `CaptureThumbnail.reveal`.
+    var thumbnailReveal: (CGRect?) -> Void = { _ in }
+
     /// Shows the floating thumbnail for a capture that went to history instead of the editor. The last
     /// argument asks for the opacity-only fade (Reduce Motion or a fallback) rather than a carrier landing.
     var showThumbnail: (ScreenshotSession, Data, CGDirectDisplayID?, _ fadeIn: Bool) -> Void = { _, _, _, _ in }
@@ -236,6 +242,12 @@ final class CaptureCoordinator: ObservableObject {
     func openEditor(for session: ScreenshotSession, from source: CarrierSource = .none) {
         activeScreenshotSession = session
         lastScreenshotSession = session.duplicateForEditing()
+        // A click on the held thumbnail while the carrier is still landing: the carrier keeps its current
+        // position and travels to the editor instead. The thumbnail is not revealed.
+        if source == .thumbnail, carrier.isActive, pendingReveal != nil {
+            retargetCarrierToEditor()
+            return
+        }
         // An editor opened during a landing supersedes it: the thumbnail is not shown afterwards.
         interruptCarrier()
 
@@ -310,8 +322,10 @@ final class CaptureCoordinator: ObservableObject {
 
         landingToken += 1
         let token = landingToken
+        // Held first, so a click or right swipe on the landing spot is live from the start of the travel.
+        thumbnailHold(session, data, displayID)
         pendingReveal = { [weak self] in
-            self?.showThumbnail(session, data, displayID, false)
+            self?.thumbnailReveal(nil)
         }
         let start = CaptureCarrierGeometry.startFrame(selection: selection)
         carrier.begin(
@@ -321,10 +335,35 @@ final class CaptureCoordinator: ObservableObject {
             contentsScale: CaptureCarrierGeometry.carrierContentsScale(cropPixelWidth: image.width, selectionPointWidth: start.width)
         )
         carrier.lift { [weak self] in
-            self?.carrier.travel(toGlobal: thumbnail) { [weak self] in
+            guard let self, token == self.landingToken else { return }
+            self.carrier.travel(toGlobal: thumbnail) { [weak self] in
                 self?.landed(token: token)
             }
         }
+    }
+
+    /// The carrier is still travelling to the held thumbnail, and it was clicked. The carrier keeps its
+    /// current position and travels to the editor canvas; the thumbnail is not revealed.
+    private func retargetCarrierToEditor() {
+        windowRouter?.openEditor(startingHidden: true)
+        landingToken += 1
+        let token = landingToken
+        pendingReveal = { [weak self] in
+            self?.windowRouter?.revealEditor(duration: CaptureCarrierPlan.chromeFadeDuration)
+        }
+        travelToEditorCanvas(token: token, attempt: 0, displayFrame: carrier.displayFrame)
+    }
+
+    /// A right swipe on the held thumbnail while the carrier is still travelling. The carrier stops and gives
+    /// up its current frame, so the swipe slides the thumbnail out from there. Nothing is revealed at the end
+    /// state, because the swipe now owns the thumbnail. Returns nil when no carrier is travelling.
+    func thumbnailSwipedWhileHeld() -> CGRect? {
+        guard carrier.isActive else { return nil }
+        let rect = carrier.currentGlobalRect
+        landingToken += 1
+        pendingReveal = nil
+        carrier.cancel()
+        return rect
     }
 
     /// Retries until the editor canvas has laid out (up to about 0.5 s), then travels to its fitted image

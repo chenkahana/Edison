@@ -183,6 +183,7 @@ final class WindowRouter {
         NSApp.unhide(nil)
 
         editorFadeGeneration += 1
+        EditorWindowHold.holdsHidden = startingHidden
         if let editorWindow = resolveEditorWindow() {
             if editorWindow.isMiniaturized {
                 editorWindow.deminiaturize(nil)
@@ -207,6 +208,7 @@ final class WindowRouter {
     func revealEditor(duration: TimeInterval) {
         guard let editorWindow = resolveEditorWindow() else { return }
         editorFadeGeneration += 1
+        EditorWindowHold.holdsHidden = false
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             editorWindow.animator().alphaValue = 1

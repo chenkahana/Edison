@@ -256,4 +256,38 @@ struct CaptureCarrierPlanTests {
         #expect(CaptureCarrierPlan.editorCloseFadeDuration == 0.15)
     }
 }
+struct CarrierTimingTests {
+    @Test("Travel curve starts at 0, ends at 1, and is monotone with no overshoot")
+    func travelCurveIsBoundedAndMonotone() {
+        #expect(abs(CarrierTiming.travelProgress(at: 0)) < 1e-9)
+        #expect(abs(CarrierTiming.travelProgress(at: 1) - 1) < 1e-9)
+        var previous = -1.0
+        for step in 0...400 {
+            let value = CarrierTiming.travelProgress(at: Double(step) / 400)
+            #expect(value <= 1 + 1e-9)
+            #expect(value >= previous - 1e-9)
+            previous = value
+        }
+    }
+
+    @Test("Travel curve eases out: most of the distance is covered in the first half of the duration")
+    func travelCurveEasesOut() {
+        #expect(CarrierTiming.travelProgress(at: 0.5) > 0.8)
+    }
+
+    @Test("Approved durations: lift 0.12 s, travel 0.28 s")
+    func approvedDurations() {
+        #expect(CaptureCarrierPlan.liftDuration == 0.12)
+        #expect(CaptureCarrierPlan.travelDuration == 0.28)
+    }
+
+    @Test("The rejected spring (damping 0.82) overshoots about 1.1%; critical damping does not")
+    func springTradeoffNumbers() {
+        // exp(-pi * 0.82 / sqrt(1 - 0.82^2)) = exp(-4.5) ~ 0.0111
+        let overshoot = CarrierTiming.springOvershootFraction(dampingFraction: 0.82)
+        #expect(overshoot > 0.010 && overshoot < 0.012)
+        #expect(CarrierTiming.springOvershootFraction(dampingFraction: 1.0) == 0)
+    }
+}
+
 #endif

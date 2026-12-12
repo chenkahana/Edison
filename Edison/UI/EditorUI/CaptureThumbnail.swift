@@ -11,6 +11,9 @@ final class CaptureThumbnail {
 
     private var panel: NSPanel?
     private var dismissTimer: Timer?
+    /// Held while a carrier travels toward this thumbnail (see `hold`).
+    private(set) var isHeld = false
+    private var carrierRectForSwipe: () -> CGRect? = { nil }
 
     /// The frame `show` would use for this capture on `screen`. The carrier lands on it.
     static func frame(pngData: Data, on screen: NSScreen?) -> CGRect? {
@@ -19,9 +22,24 @@ final class CaptureThumbnail {
         return CaptureCarrierGeometry.thumbnailFrame(visibleFrame: screen.visibleFrame, imageSize: image.size)
     }
 
-    /// `fadeIn` is the opacity-only path (Reduce Motion, or no carrier). A carrier landing shows the
-    /// thumbnail at full opacity the frame it lands, so `fadeIn` stays false there.
+    /// `fadeIn` is the opacity-only path (Reduce Motion, or no carrier). A thumbnail that is shown
+    /// without a carrier appears at once. Otherwise see `hold` and `reveal`.
     func show(pngData: Data, fileName: String, on screen: NSScreen?, fadeIn: Bool = false, onOpen: @escaping () -> Void) {
+        hold(pngData: pngData, fileName: fileName, on: screen, onOpen: onOpen, carrierRectForSwipe: { nil })
+        reveal(atGlobalFrame: nil, fadeIn: fadeIn)
+    }
+
+    /// Creates the thumbnail at its final frame while a carrier travels toward it. It is transparent and
+    /// held: a click on its frame still opens the editor (the carrier retargets), and a right swipe takes
+    /// over from the carrier's current frame. Nothing is drawn, and no dismiss timer runs, until `reveal`.
+    /// Other drags do nothing while it is transparent, so nothing invisible is dragged out.
+    func hold(
+        pngData: Data,
+        fileName: String,
+        on screen: NSScreen?,
+        onOpen: @escaping () -> Void,
+        carrierRectForSwipe: @escaping () -> CGRect?
+    ) {
         close()
         guard let image = NSImage(data: pngData),
               let screen = screen ?? NSScreen.main,
@@ -41,18 +59,36 @@ final class CaptureThumbnail {
         view.image = image
         view.pngData = pngData
         view.fileName = fileName
+        view.isHeld = true
         view.onOpen = { [weak self] in
             self?.close()
             onOpen()
         }
         view.onSwipeAway = { [weak self] in self?.slideOutAndClose() }
+        view.onSwipeWhileHeld = { [weak self] in self?.takeOverHeld() }
         view.onHoverChanged = { [weak self] hovering in
-            if hovering { self?.dismissTimer?.invalidate() } else { self?.scheduleDismiss() }
+            guard let self, !self.isHeld else { return }
+            if hovering { self.dismissTimer?.invalidate() } else { self.scheduleDismiss() }
         }
         panel.contentView = view
-        if fadeIn {
-            panel.alphaValue = 0
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+
+        self.panel = panel
+        self.isHeld = true
+        self.carrierRectForSwipe = carrierRectForSwipe
+    }
+
+    /// Shows a held thumbnail. `frame` moves it first (a jump to where a carrier was, not an animation);
+    /// `fadeIn` is the opacity-only fade. Starts the dismiss timer, as a thumbnail shown normally does.
+    func reveal(atGlobalFrame frame: CGRect?, fadeIn: Bool = false) {
+        guard let panel else { return }
+        isHeld = false
+        (panel.contentView as? CaptureThumbnailView)?.isHeld = false
+        if let frame {
+            panel.setFrame(frame, display: true)
         }
+        panel.alphaValue = fadeIn ? 0 : 1
         panel.orderFrontRegardless()
         if fadeIn {
             NSAnimationContext.runAnimationGroup { context in
@@ -60,8 +96,16 @@ final class CaptureThumbnail {
                 panel.animator().alphaValue = 1
             }
         }
-        self.panel = panel
         scheduleDismiss()
+    }
+
+    /// A right swipe on a held thumbnail: the carrier stops where it is, the thumbnail takes its frame, and
+    /// the existing swipe continues from there. Returns the frame, or nil when nothing was held.
+    private func takeOverHeld() -> NSRect? {
+        guard isHeld, let panel else { return nil }
+        let frame = carrierRectForSwipe() ?? panel.frame
+        reveal(atGlobalFrame: frame, fadeIn: false)
+        return frame
     }
 
     func close() {
@@ -99,6 +143,10 @@ private final class CaptureThumbnailView: NSView, NSDraggingSource {
     var onOpen: () -> Void = {}
     var onSwipeAway: () -> Void = {}
     var onHoverChanged: (Bool) -> Void = { _ in }
+    /// True while a carrier is still travelling to this thumbnail. See `CaptureThumbnail.hold`.
+    var isHeld = false
+    /// Called at the start of a right swipe on a held thumbnail. Returns the frame the swipe continues from.
+    var onSwipeWhileHeld: () -> NSRect? = { nil }
 
     private var mouseDownPoint: NSPoint?
     private var startFrame: NSRect?
@@ -140,17 +188,29 @@ private final class CaptureThumbnailView: NSView, NSDraggingSource {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start = mouseDownPoint, let startFrame, let window else { return }
+        guard let start = mouseDownPoint, let window else { return }
         let dx = NSEvent.mouseLocation.x - start.x
         let dy = NSEvent.mouseLocation.y - start.y
         if !isSwiping, hypot(dx, dy) < 4 { return }
 
         // A rightward drag swipes the thumbnail away; any other drag carries the image out.
         if isSwiping || (dx > 0 && abs(dx) > abs(dy) * 2) {
+            if isHeld && !isSwiping {
+                // Still held by a landing carrier: take over from its current frame. The next drag event
+                // continues the swipe from there.
+                guard let frame = onSwipeWhileHeld() else { return }
+                startFrame = frame
+                mouseDownPoint = NSEvent.mouseLocation
+                isSwiping = true
+                return
+            }
+            guard let startFrame else { return }
             isSwiping = true
             window.setFrameOrigin(NSPoint(x: startFrame.minX + max(0, dx), y: startFrame.minY))
             return
         }
+        // A transparent, held thumbnail is not dragged out.
+        if isHeld { return }
         mouseDownPoint = nil
         beginDragOut(with: event)
     }
