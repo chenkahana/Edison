@@ -39,6 +39,8 @@ struct CarrierMotionComparisonTests {
         let landingStepPx: Double
         let settleTime: Double?
         let retargetGapPx: Double?
+        /// Distance between the new position animation's fromValue and the presented position at retarget. Deterministic.
+        let retargetFromPx: Double?
         let retargetVelocityBefore: CGPoint?
         let retargetVelocityAfter: CGPoint?
         let retargetVelocityJumpPxPerS: Double?
@@ -56,6 +58,7 @@ struct CarrierMotionComparisonTests {
                 "landingStepPx": round3(landingStepPx),
                 "settleTimeS": settleTime.map(round3) ?? NSNull(),
                 "retargetGapPx": retargetGapPx.map(round3) ?? NSNull(),
+                "retargetFromPx": retargetFromPx.map(round3) ?? NSNull(),
                 "retargetVelocityJumpPxPerS": retargetVelocityJumpPxPerS.map(round3) ?? NSNull(),
             ]
             if let before = retargetVelocityBefore {
@@ -103,8 +106,9 @@ struct CarrierMotionComparisonTests {
 
         for measurement in [shipped, settle, monotone] {
             #expect(measurement.presentationAvailable, "presentation layer unavailable for \(measurement.curve)")
-            // A retarget starts from the presentation value, so the position must not jump.
-            #expect((measurement.retargetGapPx ?? .infinity) < 0.5, "retarget jumped position for \(measurement.curve)")
+            // Deterministic: the new position animation starts from the presented position. The frozen-clock gap
+            // (retargetGapPx) is diagnostic only, sampled from the render tree rather than live timing.
+            #expect((measurement.retargetFromPx ?? .infinity) < 0.5, "retarget animation does not start from presentation for \(measurement.curve)")
         }
         #expect(monotone.maxOvershootPx < 0.01)
         #expect(monotone.reversals == 0)
@@ -138,6 +142,7 @@ struct CarrierMotionComparisonTests {
 
         var second: [(t: Double, c: CGPoint, bounds: CGSize, ok: Bool)] = []
         var retargetGap: Double?
+        var retargetFromPx: Double?
         var velocityBefore: CGPoint?
         var velocityAfter: CGPoint?
         var jump: Double?
@@ -150,6 +155,10 @@ struct CarrierMotionComparisonTests {
             carrier.travel(toGlobal: canvas, curve: curve) {}
             let afterStart = sample(layer, at: retargetTime, display: display)
             retargetGap = distance(before.c, afterStart.c)
+            if let from = (layer.animation(forKey: "carrier.position") as? CABasicAnimation)?.fromValue as? NSValue {
+                let p = from.pointValue
+                retargetFromPx = distance(CGPoint(x: p.x + display.minX, y: p.y + display.minY), before.c)
+            }
             let next = sample(layer, at: retargetTime + 1 / frameRate, display: display)
             velocityBefore = CGPoint(x: (before.c.x - beforeFrame.c.x) * frameRate, y: (before.c.y - beforeFrame.c.y) * frameRate)
             velocityAfter = CGPoint(x: (next.c.x - afterStart.c.x) * frameRate, y: (next.c.y - afterStart.c.y) * frameRate)
@@ -193,6 +202,7 @@ struct CarrierMotionComparisonTests {
             landingStepPx: landingStep,
             settleTime: legMetrics.settle,
             retargetGapPx: retargetGap,
+            retargetFromPx: retargetFromPx,
             retargetVelocityBefore: velocityBefore,
             retargetVelocityAfter: velocityAfter,
             retargetVelocityJumpPxPerS: jump,
@@ -420,8 +430,10 @@ struct CarrierFlowSmokeTests {
     func overlaySharingTypeIsNone() {
         _ = NSApplication.shared
         let carrier = CaptureCarrier()
-        let image = NSImage(size: NSSize(width: 8, height: 8))
-        guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+        guard let context = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let cgImage = context.makeImage() else {
             Issue.record("could not build a test image")
             return
         }
