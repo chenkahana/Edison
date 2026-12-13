@@ -1,0 +1,62 @@
+#if canImport(AppKit) && canImport(Testing)
+import AppKit
+import Testing
+@testable import Edison
+
+@MainActor
+struct ShortcutRecorderFocusTests {
+    private func makeRecorderWindow() -> (NSWindow, KeyRecorderField) {
+        _ = NSApplication.shared
+        let frame = NSRect(x: 0, y: 0, width: 240, height: 60)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let recorder = KeyRecorderField(frame: frame)
+        window.contentView?.addSubview(recorder)
+        return (window, recorder)
+    }
+
+    @Test func initialOrRestoredFocusDoesNotStartRecordingOpenHub() {
+        let (window, recorder) = makeRecorderWindow()
+        defer { window.close() }
+
+        window.initialFirstResponder = recorder
+        _ = window.makeFirstResponder(window.initialFirstResponder)
+        #expect(!recorder.isRecording)
+
+        // Also cover a direct responder callback: its eligibility getter alone is not the guard.
+        #expect(!recorder.becomeFirstResponder())
+        #expect(!recorder.isRecording)
+    }
+
+    @Test func pressingViaAccessibilityStartsRecordingAndLosingFocusStopsIt() {
+        let (window, recorder) = makeRecorderWindow()
+        defer { window.close() }
+
+        #expect(recorder.accessibilityPerformPress())
+        #expect(window.firstResponder === recorder)
+        #expect(recorder.isRecording)
+
+        _ = window.makeFirstResponder(nil)
+        #expect(!recorder.isRecording)
+        _ = window.makeFirstResponder(recorder)
+        #expect(!recorder.isRecording)
+    }
+
+    @Test func aClickStartsRecording() throws {
+        let (window, recorder) = makeRecorderWindow()
+        defer {
+            _ = window.makeFirstResponder(nil)
+            window.close()
+        }
+        let click = try #require(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+
+        recorder.mouseDown(with: click)
+        #expect(window.firstResponder === recorder)
+        #expect(recorder.isRecording)
+    }
+}
+
+#endif
