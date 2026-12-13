@@ -16,7 +16,7 @@ struct ShortcutEditorRow: View {
                     .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                KeyRecorderView(shortcut: $shortcut)
+                KeyRecorderView(shortcut: $shortcut, actionTitle: action.title)
                     .frame(width: 210, height: 30)
 
                 Button("Default", action: restoreDefault)
@@ -46,11 +46,15 @@ struct ShortcutEditorRow: View {
 
 private struct KeyRecorderView: NSViewRepresentable {
     @Binding var shortcut: Shortcut?
+    let actionTitle: String
 
     func makeCoordinator() -> Coordinator { Coordinator(shortcut: $shortcut) }
 
     func makeNSView(context: Context) -> KeyRecorderField {
         let field = KeyRecorderField()
+        field.setAccessibilityElement(true)
+        field.setAccessibilityRole(.button)
+        field.setAccessibilityLabel("Record shortcut for \(actionTitle)")
         field.coordinator = context.coordinator
         context.coordinator.field = field
         return field
@@ -78,13 +82,12 @@ private struct KeyRecorderView: NSViewRepresentable {
 final class KeyRecorderField: NSView {
     fileprivate weak var coordinator: KeyRecorderView.Coordinator?
     var displayShortcut: Shortcut?
-    private var isRecording = false
+    private(set) var isRecording = false
     private var monitor: Any?
 
-    /// Only a click starts recording. Without this, a window that opens on the Shortcuts pane hands the first recorder
-    /// the initial focus and the next key press rebinds Open Hub (#127).
-    private var armedByClick = false
-    override var acceptsFirstResponder: Bool { armedByClick }
+    // Automatic or restored window focus must not arm the recorder (#127).
+    private var explicitlyActivating = false
+    override var acceptsFirstResponder: Bool { explicitlyActivating }
 
     deinit {
         removeMonitor()
@@ -124,12 +127,22 @@ final class KeyRecorderField: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        armedByClick = true
-        window?.makeFirstResponder(self)
-        armedByClick = false
+        _ = activateRecorder()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        activateRecorder()
     }
 
     override func becomeFirstResponder() -> Bool {
+        explicitlyActivating && super.becomeFirstResponder()
+    }
+
+    private func activateRecorder() -> Bool {
+        guard let window else { return false }
+        explicitlyActivating = true
+        defer { explicitlyActivating = false }
+        guard window.makeFirstResponder(self), window.firstResponder === self else { return false }
         isRecording = true
         needsDisplay = true
         installMonitor()
