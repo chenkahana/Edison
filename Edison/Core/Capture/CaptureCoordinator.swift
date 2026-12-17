@@ -66,8 +66,35 @@ final class CaptureCoordinator: ObservableObject {
     /// Called to present an NSAlert for errors.
     var presentError: (Error, String) -> Void
 
-    /// Shows the floating thumbnail for a capture that went to history instead of the editor.
-    var showThumbnail: (ScreenshotSession, Data, CGDirectDisplayID?) -> Void = { _, _, _ in }
+    /// Holds the thumbnail at its final frame while a carrier travels toward it (transparent; clicks and right
+    /// swipes on it are live). AppState wires this to `CaptureThumbnail.hold`.
+    var thumbnailHold: (ScreenshotSession, Data, CGDirectDisplayID?) -> Void = { _, _, _ in }
+    /// Reveals the held thumbnail. A non-nil frame moves it first. AppState wires this to `CaptureThumbnail.reveal`.
+    var thumbnailReveal: (CGRect?) -> Void = { _ in }
+
+    /// Shows the floating thumbnail for a capture that went to history instead of the editor. The last
+    /// argument asks for the opacity-only fade (Reduce Motion or a fallback) rather than a carrier landing.
+    var showThumbnail: (ScreenshotSession, Data, CGDirectDisplayID?, _ fadeIn: Bool) -> Void = { _, _, _, _ in }
+
+    // MARK: - Capture carrier (CK-247)
+
+    /// Where an editor carrier starts: the captured selection (open editor after capture), the thumbnail
+    /// (thumbnail click), or nowhere (menu and other entry points, which open the editor without motion).
+    enum CarrierSource: Equatable {
+        case none
+        case selection
+        case thumbnail
+    }
+
+    private let carrier = CaptureCarrier()
+    /// Runs when the current carrier lands or is interrupted: reveals the thumbnail or the editor.
+    private var pendingReveal: (() -> Void)?
+    /// Bumped to drop a landing that a newer capture or an interruption has superseded.
+    private var landingToken = 0
+    private var screenObserver: NSObjectProtocol?
+
+    /// Reads the system setting when a motion starts, so a change in System Settings applies to the next capture.
+    var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
     /// Called when the user asks for Screen Recording access: prompts and opens the System Settings pane.
     var requestScreenRecordingAccess: () -> Void
@@ -113,11 +140,25 @@ final class CaptureCoordinator: ObservableObject {
                 self?.refreshPermissionStatuses()
             }
         }
+
+        // A display change during motion cancels the carrier, and the thumbnail or editor appears at once.
+        screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.interruptCarrier()
+            }
+        }
     }
 
     deinit {
         if let activationObserver {
             NotificationCenter.default.removeObserver(activationObserver)
+        }
+        if let screenObserver {
+            NotificationCenter.default.removeObserver(screenObserver)
         }
     }
 
@@ -142,6 +183,8 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     func startCapture(_ request: CaptureRequest) async {
+        // A new capture during travel ends the old carrier at its end state; the new one starts over.
+        interruptCarrier()
         screenRecordingAccessGranted = CGPreflightScreenCaptureAccess()
         let result = await captureEngine.capture(request, settings: currentSettings())
         await handleCaptureResult(result)
@@ -167,14 +210,14 @@ final class CaptureCoordinator: ObservableObject {
                 if copies {
                     persistAndCopy(session, copyToClipboard: true)
                 }
-                openEditor(for: session)
+                openEditor(for: session, from: .selection)
             } else {
                 // Like ⇧⌘5: the capture goes to history (and the clipboard) and a thumbnail offers the editor.
                 activeScreenshotSession = session
                 commitScreenshotSession(session, copyToClipboard: copies)
                 lastScreenshotSession = session.duplicateForEditing()
                 windowRouter?.yieldFocusIfIdle()
-                showThumbnail(session, data, displayID)
+                showThumbnailWithCarrier(session, data: data, displayID: displayID, selection: rect)
             }
 
         case .cancelled:
@@ -196,10 +239,196 @@ final class CaptureCoordinator: ObservableObject {
         }
     }
 
-    func openEditor(for session: ScreenshotSession) {
+    func openEditor(for session: ScreenshotSession, from source: CarrierSource = .none) {
         activeScreenshotSession = session
         lastScreenshotSession = session.duplicateForEditing()
-        windowRouter?.openEditor()
+        // A click on the held thumbnail while the carrier is still landing: the carrier keeps its current
+        // position and travels to the editor instead. The thumbnail is not revealed.
+        if source == .thumbnail, carrier.isActive, pendingReveal != nil {
+            retargetCarrierToEditor()
+            return
+        }
+        // An editor opened during a landing supersedes it: the thumbnail is not shown afterwards.
+        interruptCarrier()
+
+        guard source != .none else {
+            windowRouter?.openEditor()
+            return
+        }
+
+        let sourceData = session.draft.baseImageData
+        let screen = Self.screen(for: session.draft.captureDisplayID) ?? NSScreen.main
+        let image = Self.cgImage(from: sourceData)
+        let start: CGRect?
+        if source == .selection {
+            start = session.draft.captureRect.map { CaptureCarrierGeometry.startFrame(selection: $0) }
+        } else {
+            start = CaptureThumbnail.frame(pngData: sourceData, on: screen)
+        }
+
+        let route = CaptureCarrierPlan.route(
+            reduceMotion: reduceMotion(),
+            startAvailable: start != nil && image != nil && screen != nil,
+            targetOnSameDisplay: true // checked again at travel time, when the canvas is known
+        )
+        guard route == .carrier, let screen, let start, let image else {
+            // Reduce Motion or no start: nothing travels. The editor fades in, opacity only.
+            windowRouter?.openEditor(startingHidden: true)
+            windowRouter?.revealEditor(duration: CaptureCarrierPlan.fadeInDuration)
+            return
+        }
+
+        windowRouter?.openEditor(startingHidden: true)
+        carrier.begin(
+            image: image,
+            startGlobal: start,
+            displayFrame: screen.frame,
+            contentsScale: CaptureCarrierGeometry.carrierContentsScale(cropPixelWidth: image.width, selectionPointWidth: start.width)
+        )
+        landingToken += 1
+        let token = landingToken
+        pendingReveal = { [weak self] in
+            self?.windowRouter?.revealEditor(duration: CaptureCarrierPlan.chromeFadeDuration)
+        }
+        let displayFrame = screen.frame
+        carrier.lift { [weak self] in
+            self?.travelToEditorCanvas(token: token, attempt: 0, displayFrame: displayFrame)
+        }
+    }
+
+    // MARK: - Carrier helpers (CK-247)
+
+    /// Shows the thumbnail after the carrier lands on it. Falls back to the opacity-only fade when Reduce
+    /// Motion is on, the screen is gone, or the capture has no usable start.
+    private func showThumbnailWithCarrier(
+        _ session: ScreenshotSession,
+        data: Data,
+        displayID: CGDirectDisplayID?,
+        selection: CGRect?
+    ) {
+        let screen = Self.screen(for: displayID)
+        let image = Self.cgImage(from: data)
+        let thumbnail = CaptureThumbnail.frame(pngData: data, on: screen)
+        let displayFrame = screen?.frame
+        let route = CaptureCarrierPlan.route(
+            reduceMotion: reduceMotion(),
+            startAvailable: selection != nil && image != nil && screen != nil,
+            targetOnSameDisplay: thumbnail.map { displayFrame?.intersects($0) == true } ?? false
+        )
+        guard route == .carrier, let selection, let image, let screen, let thumbnail else {
+            showThumbnail(session, data, displayID, true)
+            return
+        }
+
+        landingToken += 1
+        let token = landingToken
+        // Held first, so a click or right swipe on the landing spot is live from the start of the travel.
+        thumbnailHold(session, data, displayID)
+        pendingReveal = { [weak self] in
+            self?.thumbnailReveal(nil)
+        }
+        let start = CaptureCarrierGeometry.startFrame(selection: selection)
+        carrier.begin(
+            image: image,
+            startGlobal: start,
+            displayFrame: screen.frame,
+            contentsScale: CaptureCarrierGeometry.carrierContentsScale(cropPixelWidth: image.width, selectionPointWidth: start.width)
+        )
+        carrier.lift { [weak self] in
+            guard let self, token == self.landingToken else { return }
+            self.carrier.travel(toGlobal: thumbnail) { [weak self] in
+                self?.landed(token: token)
+            }
+        }
+    }
+
+    /// The carrier is still travelling to the held thumbnail, and it was clicked. The carrier keeps its
+    /// current position and travels to the editor canvas; the thumbnail is not revealed.
+    private func retargetCarrierToEditor() {
+        windowRouter?.openEditor(startingHidden: true)
+        landingToken += 1
+        let token = landingToken
+        pendingReveal = { [weak self] in
+            self?.windowRouter?.revealEditor(duration: CaptureCarrierPlan.chromeFadeDuration)
+        }
+        travelToEditorCanvas(token: token, attempt: 0, displayFrame: carrier.displayFrame)
+    }
+
+    /// A right swipe on the held thumbnail while the carrier is still travelling. The carrier stops and gives
+    /// up its current frame, so the swipe slides the thumbnail out from there. Nothing is revealed at the end
+    /// state, because the swipe now owns the thumbnail. Returns nil when no carrier is travelling.
+    func thumbnailSwipedWhileHeld() -> CGRect? {
+        guard carrier.isActive else { return nil }
+        let rect = carrier.currentGlobalRect
+        landingToken += 1
+        pendingReveal = nil
+        carrier.cancel()
+        return rect
+    }
+
+    /// Retries until the editor canvas has laid out (up to about 0.5 s), then travels to its fitted image
+    /// rectangle. A destination on another display, or one that never appears, fades the carrier out instead.
+    private func travelToEditorCanvas(token: Int, attempt: Int, displayFrame: CGRect) {
+        guard token == landingToken, carrier.isActive else { return }
+        if let target = windowRouter?.editorCanvasScreenRect() {
+            if displayFrame.intersects(target) {
+                carrier.travel(toGlobal: target) { [weak self] in
+                    self?.landed(token: token)
+                }
+            } else {
+                abandonCarrier(fadeOutDuration: CaptureCarrierPlan.fadeInDuration)
+            }
+            return
+        }
+        guard attempt < 25 else {
+            abandonCarrier(fadeOutDuration: CaptureCarrierPlan.fadeInDuration)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.travelToEditorCanvas(token: token, attempt: attempt + 1, displayFrame: displayFrame)
+            }
+        }
+    }
+
+    /// The carrier arrived: reveal what it was carrying, then remove the carrier in the same turn.
+    private func landed(token: Int) {
+        guard token == landingToken else { return }
+        let reveal = pendingReveal
+        pendingReveal = nil
+        reveal?()
+        carrier.cancel()
+    }
+
+    /// Ends the current carrier at once. Whatever it was carrying appears at its end state, with no
+    /// animation, and the carrier is removed. No-op when nothing is moving.
+    private func interruptCarrier() {
+        guard carrier.isActive else { return }
+        abandonCarrier(fadeOutDuration: nil)
+    }
+
+    private func abandonCarrier(fadeOutDuration: TimeInterval?) {
+        landingToken += 1
+        let reveal = pendingReveal
+        pendingReveal = nil
+        if let fadeOutDuration {
+            carrier.fadeOutAndCancel(duration: fadeOutDuration)
+        } else {
+            carrier.cancel()
+        }
+        reveal?()
+    }
+
+    /// The screen for a display ID, while it is still connected.
+    private static func screen(for displayID: CGDirectDisplayID?) -> NSScreen? {
+        guard let displayID else { return nil }
+        return NSScreen.screens.first {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+        }
+    }
+
+    private static func cgImage(from data: Data) -> CGImage? {
+        NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
     }
 
     func commitScreenshotSession(_ session: ScreenshotSession, copyToClipboard: Bool) {

@@ -26,6 +26,8 @@ import AppKit
 final class WindowRouter {
     private weak var hubWindow: NSWindow?
     private weak var storedEditorWindow: NSWindow?
+    /// Bumped whenever the editor is opened or revealed, so a close fade that a reopen overtakes does not hide it.
+    private var editorFadeGeneration = 0
     private weak var settingsWindow: NSWindow?
     private var settingsCloseObserver: NSObjectProtocol?
     private var openHubAction: (() -> Void)?
@@ -172,16 +174,21 @@ final class WindowRouter {
         storedEditorWindow = window
     }
 
-    func openEditor() {
+    /// `startingHidden` keeps the editor transparent until a capture carrier lands on its canvas, or until
+    /// `revealEditor` fades it in (CK-247). Clicks still reach the window while it is hidden.
+    func openEditor(startingHidden: Bool = false) {
         // While the editor is open Edison is a regular app: Dock icon, ⌘-Tab, and a menu bar with ⌘W and Edit.
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         NSApp.unhide(nil)
 
+        editorFadeGeneration += 1
+        EditorWindowHold.holdsHidden = startingHidden
         if let editorWindow = resolveEditorWindow() {
             if editorWindow.isMiniaturized {
                 editorWindow.deminiaturize(nil)
             }
+            editorWindow.alphaValue = startingHidden ? 0 : 1
             editorWindow.makeKeyAndOrderFront(nil)
             editorWindow.orderFrontRegardless()
             return
@@ -190,15 +197,55 @@ final class WindowRouter {
         openEditorAction?()
         DispatchQueue.main.async {
             guard let editorWindow = self.resolveEditorWindow() else { return }
+            editorWindow.alphaValue = startingHidden ? 0 : 1
             editorWindow.makeKeyAndOrderFront(nil)
             editorWindow.orderFrontRegardless()
         }
     }
 
+    /// Fades the editor to full opacity: the chrome fade at the end of a carrier travel, or the opacity-only
+    /// Reduce Motion fade. A no-op on an editor that is already visible.
+    func revealEditor(duration: TimeInterval) {
+        guard let editorWindow = resolveEditorWindow() else { return }
+        editorFadeGeneration += 1
+        EditorWindowHold.holdsHidden = false
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            editorWindow.animator().alphaValue = 1
+        }
+    }
+
+    /// The editor canvas's fitted-image frame in global screen space, or nil until the editor has laid out.
+    /// The canvas reports its frame in its hosting view's space (`EditorCanvasFrame`); this converts it.
+    func editorCanvasScreenRect() -> CGRect? {
+        guard let editorWindow = resolveEditorWindow(),
+              let contentView = editorWindow.contentView,
+              let canvas = EditorCanvasFrame.current else { return nil }
+        return editorWindow.convertToScreen(contentView.convert(canvas, to: nil))
+    }
+
+    /// Editor close: a 0.15 s opacity fade, then the window is removed and reset for the next open.
     func dismissEditor() {
-        resolveEditorWindow()?.orderOut(nil)
-        revertActivationPolicyIfNeitherOpen()
-        yieldFocusIfIdle()
+        guard let editorWindow = resolveEditorWindow() else {
+            revertActivationPolicyIfNeitherOpen()
+            yieldFocusIfIdle()
+            return
+        }
+        editorFadeGeneration += 1
+        let generation = editorFadeGeneration
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = CaptureCarrierPlan.editorCloseFadeDuration
+            editorWindow.animator().alphaValue = 0
+        } completionHandler: {
+            MainActor.assumeIsolated {
+                // A reopen during the fade owns the window now: leave its state alone.
+                guard generation == self.editorFadeGeneration else { return }
+                editorWindow.orderOut(nil)
+                editorWindow.alphaValue = 1
+                self.revertActivationPolicyIfNeitherOpen()
+                self.yieldFocusIfIdle()
+            }
+        }
     }
 
     func dismissHub() {

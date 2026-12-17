@@ -452,6 +452,7 @@ private struct EditorSessionView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: HubTheme.Radius.card, style: .continuous))
             .simultaneousGesture(magnifyGesture)
+            .background(EditorCanvasFrameReporter())
         }
     }
 
@@ -1138,7 +1139,7 @@ private struct EditorWindowAccessor: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
+        let view = EditorWindowHoldView(frame: .zero)
         context.coordinator.attach(to: view)
         return view
     }
@@ -1185,6 +1186,38 @@ private extension ScreenshotResizeHandle {
         case .bottomLeading: return .bottomLeft
         case .bottomTrailing: return .bottomRight
         case .arrowStart, .arrowEnd: return nil
+        }
+    }
+}
+
+/// Publishes the canvas frame to `EditorCanvasFrame` (CK-247), so the capture carrier can travel to the
+/// fitted image rectangle. Reports in global SwiftUI space; `WindowRouter.editorCanvasScreenRect` converts it.
+private struct EditorCanvasFrameReporter: View {
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onAppear { EditorCanvasFrame.current = proxy.frame(in: .global) }
+                .onChange(of: proxy.frame(in: .global)) { _, frame in
+                    EditorCanvasFrame.current = frame
+                }
+        }
+    }
+}
+
+/// Set by `WindowRouter.openEditor(startingHidden: true)` until `revealEditor`. While set, the editor's window
+/// is made transparent the moment this view joins it, which is before the window is ordered front (CK-247).
+@MainActor
+enum EditorWindowHold {
+    static var holdsHidden = false
+}
+
+/// The accessor's view. It runs `viewDidMoveToWindow` synchronously while the window is being assembled, so a
+/// held editor never gets a visible frame before its carrier lands.
+private final class EditorWindowHoldView: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if EditorWindowHold.holdsHidden {
+            window?.alphaValue = 0
         }
     }
 }
