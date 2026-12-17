@@ -201,16 +201,27 @@ final class CaptureCarrier {
         phase = .idle
     }
 
-    /// Fallback when the destination never appears: fade the panel out, then remove it.
+    /// Fallback when the destination never appears: fade this panel out, then remove it if still current.
     func fadeOutAndCancel(duration: TimeInterval) {
-        guard let panel else { return }
-        generation += 1
-        pendingCompletion = nil
+        guard let panel, let complete = prepareFadeCompletion() else { return }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = duration
             panel.animator().alphaValue = 0
-        } completionHandler: { [weak self] in
-            MainActor.assumeIsolated { self?.cancel() }
+        } completionHandler: {
+            MainActor.assumeIsolated { complete() }
+        }
+    }
+
+    /// Capture the generation at fade start, so an old AppKit callback cannot cancel a new panel.
+    /// The callback is separable from the animation clock for deterministic interruption tests.
+    func prepareFadeCompletion() -> (@MainActor @Sendable () -> Void)? {
+        guard panel != nil else { return nil }
+        generation += 1
+        let token = generation
+        pendingCompletion = nil
+        return { [weak self] in
+            guard let self, self.generation == token else { return }
+            self.cancel()
         }
     }
 

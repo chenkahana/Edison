@@ -427,7 +427,33 @@ struct CarrierFlowSmokeTests {
         #expect(recorder.fades == [true])
     }
 
-    @Test("Overlay is excluded from capture by API: sharingType is none")
+    @Test("An interrupted fade cannot cancel the next carrier; the current fade still cleans up")
+    func staleFadeCannotCancelReplacement() throws {
+        _ = NSApplication.shared
+        let carrier = CaptureCarrier()
+        defer { carrier.cancel() }
+        let context = try #require(CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8,
+                                            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try #require(context.makeImage())
+        let screen = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let original = CGRect(x: 10, y: 10, width: 50, height: 50)
+        let replacement = CGRect(x: 100, y: 100, width: 80, height: 60)
+        #expect(carrier.prepareFadeCompletion() == nil)
+        carrier.begin(image: image, startGlobal: original, displayFrame: screen, contentsScale: 1)
+        let stale = try #require(carrier.prepareFadeCompletion())
+        carrier.begin(image: image, startGlobal: replacement, displayFrame: screen, contentsScale: 1)
+        stale()
+        #expect(carrier.isActive)
+        #expect(carrier.currentGlobalRect == replacement)
+        let current = try #require(carrier.prepareFadeCompletion())
+        current()
+        #expect(!carrier.isActive)
+        current()
+        #expect(!carrier.isActive)
+    }
+
+    @Test("Carrier panel declares non-sharing and click-through")
     func overlaySharingTypeIsNone() {
         _ = NSApplication.shared
         let carrier = CaptureCarrier()
