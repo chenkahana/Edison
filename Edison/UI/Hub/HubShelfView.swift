@@ -42,6 +42,7 @@ struct HubShelfView: View {
                             sideLength: sideLength,
                             collections: collections,
                             isSelected: item.id == selectedItem?.id,
+                            isKeyboardFocused: focusedField == .card(item.id),
                             quickPasteNumber: showsQuickPasteBadges && index < 9 ? index + 1 : nil,
                             isInCollection: { collectionID in
                                 isInCollection(item.id, collectionID)
@@ -65,6 +66,7 @@ struct HubShelfView: View {
                     }
                 }
                 .padding(.horizontal, HubTheme.Space.x1)
+                .padding(.top, HubTheme.Space.x1)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipped()
@@ -96,6 +98,7 @@ struct HubShelfCardView: View {
     let sideLength: CGFloat
     let collections: [ItemCollection]
     let isSelected: Bool
+    let isKeyboardFocused: Bool
     var quickPasteNumber: Int?
     let isInCollection: (UUID) -> Bool
     let onSelect: () -> Void
@@ -129,6 +132,10 @@ struct HubShelfCardView: View {
     }
 
     var body: some View {
+        let shadows = HubTheme.cardShadows(
+            colorScheme: colorScheme,
+            background: chrome.palette?.rgb(.background, increasedContrast: chrome.increasedContrast)
+        )
         VStack(alignment: .leading, spacing: 0) {
             HubCardHeader(item: item, kind: kind, accent: accent)
                 .padding(.horizontal, HubTheme.Space.x3)
@@ -158,15 +165,21 @@ struct HubShelfCardView: View {
                 )
         )
         .clipShape(cardShape)
+        .overlay {
+            if isKeyboardFocused {
+                HubTheme.cardFocusOutline(cardShape)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             if let quickPasteNumber {
                 HubQuickPasteBadge(number: quickPasteNumber)
                     .padding(HubTheme.Space.x2)
+                    .compositingGroup()
                     .transition(.scale(scale: 0.8).combined(with: .opacity))
             }
         }
-        .shadow(color: HubTheme.cardShadowAmbient(colorScheme: colorScheme), radius: 10, y: 2)
-        .shadow(color: HubTheme.cardShadowKey(colorScheme: colorScheme), radius: 28, x: 0, y: 10)
+        .shadow(color: shadows.ambient, radius: 10, y: 2)
+        .shadow(color: shadows.key, radius: 28, x: 0, y: 10)
         .animation(HubTheme.Anim.motion(HubTheme.Anim.fastSpring), value: quickPasteNumber)
         .contentShape(cardShape)
         .focusable()
@@ -288,7 +301,7 @@ struct HubTextContentView: View {
             }
         case .code, .terminal:
             Text(HubClipboardTextView.highlighted(HubCodePreview.displayText(text), matching: searchTerms))
-                .font(HubTheme.TypeRamp.size11_5Monospaced)
+                .font(HubTheme.TypeRamp.codePreview)
                 .foregroundStyle(HubTheme.textPrimary)
                 .lineLimit(lineLimit + 1)
                 .frame(maxWidth: .infinity, alignment: .topLeading)

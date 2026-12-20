@@ -322,6 +322,7 @@ struct HubView: View {
                     action: appState.undoDelete
                 )
                 .padding(.bottom, HubTheme.Space.x5)
+                .compositingGroup()
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             .animation(HubTheme.Anim.motion(HubTheme.Anim.toast), value: appState.showDeleteUndoToast)
@@ -355,7 +356,7 @@ struct HubView: View {
                         items: items,
                         selectedItem: selectedItem,
                         focusedField: $focusedField,
-                        sideLength: cardSide,
+                        sideLength: HubTheme.shelfCardSide(for: proxy.size.height),
                         hubOpenSequence: hubOpenSequence,
                         showsQuickPasteBadges: showsQuickPasteBadges,
                         collections: appState.collections,
@@ -423,6 +424,7 @@ struct HubView: View {
                                         sideLength: cardSide,
                                         collections: appState.collections,
                                         isSelected: item.id == selectedItem?.id,
+                                        isKeyboardFocused: focusedField == .card(item.id),
                                         quickPasteNumber: showsQuickPasteBadges && index < 9 ? index + 1 : nil,
                                         isInCollection: { collectionID in
                                             appState.collectionContains(item.id, collectionID: collectionID)

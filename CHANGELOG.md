@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.3.0 — unreleased
+## 2.3.0 — 2026-12-20
 
 Settings → Appearance now has six themes, including Darcula (IntelliJ). Preview any theme before applying it, or make your own. Custom themes stay on this Mac. Themes don't change your screenshots, annotations, or exports.
 

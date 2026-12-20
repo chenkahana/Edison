@@ -123,6 +123,7 @@ struct HubHeaderView: View {
             onConfirm(.plainText)
         } label: {
             Label("Plain text", systemImage: "textformat")
+                .lineLimit(1)
                 .font(HubTheme.TypeRamp.size12Semibold)
                 .foregroundStyle(HubTheme.textSecondary)
                 .padding(.horizontal, HubTheme.Space.x3)
@@ -164,8 +165,12 @@ struct HubHeaderView: View {
                 .fill(chrome.color(.main, or: HubTheme.cardFillMuted))
         )
         .overlay {
-            if let color = chrome.color(focusedField == .search ? .accent : .outline) {
-                Capsule().strokeBorder(color, lineWidth: focusedField == .search ? 2 : 1)
+            if focusedField == .search {
+                Capsule().strokeBorder(HubTheme.keyboardFocusInk, lineWidth: 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else if let outline = chrome.color(.outline) {
+                Capsule().strokeBorder(outline, lineWidth: 1)
                     .allowsHitTesting(false)
             }
         }

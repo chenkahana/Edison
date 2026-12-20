@@ -114,14 +114,17 @@ struct HubListRowView: View {
             }
             VStack(alignment: .leading, spacing: HubTheme.Space.x1) {
                 if let primaryText = item.primaryContentText {
-                    HubClipboardTextView(
-                        text: primaryText,
-                        fontSize: 13,
-                        fontWeight: .medium,
-                        lineLimit: item.isFilePayload ? 3 : 2
-                    )
-                        .lineLimit(item.isFilePayload ? 3 : 2)
+                    if item.contentKind == .code || item.contentKind == .terminal {
+                        HubTextContentView(item: item, text: primaryText, kind: item.contentKind, lineLimit: 1)
+                    } else {
+                        HubClipboardTextView(
+                            text: primaryText,
+                            fontSize: 13,
+                            fontWeight: .medium,
+                            lineLimit: item.isFilePayload ? 3 : 2
+                        )
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
 
                 HubCardFooter(item: item, showsTopics: true)
@@ -153,6 +156,11 @@ struct HubListRowView: View {
                 )
         )
         .clipShape(rowShape)
+        .overlay {
+            if focusedField == .card(item.id) {
+                HubTheme.cardFocusOutline(rowShape)
+            }
+        }
         .contentShape(rowShape)
         .focusable()
         .focused($focusedField, equals: .card(item.id))
