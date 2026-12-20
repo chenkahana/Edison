@@ -14,6 +14,7 @@ import Testing
 ///
 /// PNGs go to `$EDISON_UI_ARTIFACTS`, or a temp folder when it is unset. The Search screenshots workflow uploads them.
 @MainActor
+@Suite(.serialized)
 struct SiteScreenshotSearchTests {
     private static let query = "meet Edison"
 
@@ -133,5 +134,74 @@ struct SiteScreenshotSearchTests {
             try render(appState, appearance: appearance, to: directory.appendingPathComponent("03-result-\(name).png"))
         }
     }
+
+    @Test("Actual Edison Hub accepts search, Tab and reverse Tab in a real non-activating panel")
+    func hubKeyboardRoundTrip() throws {
+        guard ProcessInfo.processInfo.environment["EDISON_UI_ARTIFACTS"] != nil else { return }
+        let app = NSApplication.shared
+        let previousPolicy = app.activationPolicy()
+        defer { _ = app.setActivationPolicy(previousPolicy) }
+        try #require(app.setActivationPolicy(.regular), "Test process could not become an AppKit app")
+        app.activate(ignoringOtherApps: true)
+
+        let appState = AppState(enableRuntimeServices: false)
+        let (name, defaults) = makeTestDefaults(label: "HubKeyboardRoundTrip")
+        defer { defaults.removePersistentDomain(forName: name) }
+        defaults.set(true, forKey: "hub.accessibilityBannerDismissed")
+        appState.captureCoordinator.setHistoryItems([makeTextItem("alpha clipboard fixture"), makeTextItem("beta clipboard fixture")])
+        let root = HubView().environmentObject(appState).defaultAppStorage(defaults)
+        let window = HubPanel(
+            contentRect: NSRect(origin: .zero, size: HubTheme.shelfWindowSize),
+            styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.isFloatingPanel = true
+        window.hidesOnDeactivate = false
+        window.becomesKeyOnlyIfNeeded = false
+        window.contentViewController = NSHostingController(rootView: root)
+        let host = try #require(window.contentView)
+        let router = WindowRouter()
+        appState.windowRouter = router
+        router.registerHubWindow(window)
+        defer { window.orderOut(nil) }
+        router.openHub()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        try #require(window.isKeyWindow, "Hosted CI did not grant the actual Hub panel keyboard focus")
+
+        let directory = Self.outputDirectory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        func capture(_ name: String) throws {
+            host.layoutSubtreeIfNeeded()
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            let data = try #require(rep.representation(using: .png, properties: [:]))
+            try data.write(to: directory.appendingPathComponent("hub-keyboard-\(name).png"), options: .atomic)
+        }
+        func press(_ keyCode: UInt16, characters: String, modifiers: NSEvent.ModifierFlags = []) throws {
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+                windowNumber: window.windowNumber, context: nil, characters: characters,
+                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+            ))
+            // Dispatch through NSApplication, not directly to the field, so the real Hub
+            // local event monitor and normal AppKit responder chain both see the key.
+            app.sendEvent(event)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.25))
+        }
+
+        try capture("01-open")
+        try press(3, characters: "f", modifiers: .command)
+        try #require(HubKeyInterception.isTextInputResponder(window.firstResponder), "Command-F did not focus Hub Search")
+        try press(0, characters: "a")
+        #expect(appState.activeQuery == "a")
+        try capture("02-search-focus")
+        try press(48, characters: "\t")
+        try capture("03-tab-forward")
+        try #require(!HubKeyInterception.isTextInputResponder(window.firstResponder), "Tab did not leave Hub Search")
+        try press(48, characters: "\u{19}", modifiers: .shift)
+        try capture("04-shift-tab-back")
+        #expect(HubKeyInterception.isTextInputResponder(window.firstResponder), "Shift-Tab did not return to Hub Search")
+    }
+
 }
 #endif
