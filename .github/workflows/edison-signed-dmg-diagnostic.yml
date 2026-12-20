@@ -1,0 +1,213 @@
+name: Edison isolated signed DMG diagnostic
+on:
+  push:
+    branches: [diagnostic/edison-signed-dmg-ddee9a6d]
+permissions:
+  contents: read
+jobs:
+  signed-image-matrix:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      APP_NAME: Edison - Clipboard Manager.app
+      SOURCE: ddee9a6df985207c799d750d865744f29ed137f8
+      SOURCE_TREE: 0fe7fc62998e5b81b39e1c50c9e533a39796676a
+      TEAM_ID: DPF8459C2J
+      VERSION: '2.3.0'
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ddee9a6df985207c799d750d865744f29ed137f8
+          persist-credentials: false
+      - name: Verify exact approved source and normal toolchain
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          printf 'Source %s; tree %s\n' "$SOURCE" "$SOURCE_TREE"
+          sw_vers
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then sudo xcode-select -s "$xcode/Contents/Developer"; fi
+          xcodebuild -version
+          printf 'BUILD=%s\nOUT=%s\n' "$(date -u +%Y%m%d%H%M)" "$RUNNER_TEMP/release-build" >> "$GITHUB_ENV"
+      - name: Load existing Developer ID into a temporary keychain
+        id: dev-id
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          DEVELOPER_ID_KEY: ${{ secrets.DEVELOPER_ID_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for key in ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID DEVELOPER_ID_KEY; do
+            test -n "${!key}" || { printf 'Missing release credential name: %s\n' "$key"; exit 1; }
+          done
+          mkdir -p "$RUNNER_TEMP/keys"
+          asc="$RUNNER_TEMP/keys/asc.p8"
+          dev="$RUNNER_TEMP/keys/developer-id.key"
+          chain="$RUNNER_TEMP/signing.keychain-db"
+          printf 'ASC_KEY_PATH=%s\nKEYCHAIN=%s\n' "$asc" "$chain" >> "$GITHUB_ENV"
+          printf '%s\n' "$ASC_KEY_P8" > "$asc"
+          printf '%s\n' "$DEVELOPER_ID_KEY" > "$dev"
+          pw=$(uuidgen)
+          security create-keychain -p "$pw" "$chain" >/dev/null
+          security set-keychain-settings -lut 21600 "$chain"
+          security unlock-keychain -p "$pw" "$chain"
+          ASC_KEY_PATH="$asc" python3 scripts/developer-id.py install --key "$dev" --keychain "$chain" --state "$RUNNER_TEMP/signing" > "$RUNNER_TEMP/identity.log" 2>&1 \
+            || { echo 'Could not install the existing Developer ID identity'; exit 1; }
+          rm "$dev"
+          ca="$RUNNER_TEMP/DeveloperIDG2CA.cer"
+          curl -fsSL --max-time 30 -o "$ca" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$ca" -k "$chain" >/dev/null
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pw" "$chain" >/dev/null
+          read -r -a searched <<< "$(security list-keychains -d user | tr -d '"' | xargs)"
+          security list-keychains -d user -s "$chain" "${searched[@]}"
+          identity=$(security find-identity -v -p codesigning "$chain" | sed -n 's/.*\([0-9A-F]\{40\}\) "Developer ID Application:.*/\1/p' | head -1)
+          test -n "$identity"
+          printf '::add-mask::%s\n' "$identity"
+          printf 'identity=%s\n' "$identity" >> "$GITHUB_OUTPUT"
+      - name: Build and Developer ID export the original product
+        env:
+          IDENTITY: ${{ steps.dev-id.outputs.identity }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          xcodebuild archive -project Edison.xcodeproj -scheme 'Edison DMG' -configuration Release \
+            -destination 'generic/platform=macOS' -archivePath "$OUT/Edison.xcarchive" \
+            -clonedSourcePackagesDirPath "$OUT/SourcePackages" -quiet \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$IDENTITY" DEVELOPMENT_TEAM="$TEAM_ID" > "$OUT/archive.log" 2>&1 \
+            || { echo 'Release Xcode archive failed'; exit 1; }
+          cat > "$OUT/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+           <key>method</key><string>developer-id</string>
+           <key>teamID</key><string>$TEAM_ID</string>
+           <key>signingStyle</key><string>manual</string>
+           <key>signingCertificate</key><string>$IDENTITY</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath "$OUT/Edison.xcarchive" -exportPath "$OUT/export" \
+            -exportOptionsPlist "$OUT/ExportOptions.plist" -quiet > "$OUT/export.log" 2>&1 \
+            || { echo 'Developer ID export failed'; exit 1; }
+      - name: Notarize and staple one constant candidate app
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          app="$OUT/export/$APP_NAME"
+          ditto -c -k --keepParent "$app" "$OUT/Edison.zip"
+          xcrun notarytool submit "$OUT/Edison.zip" --key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID" \
+            --wait --timeout 8m --output-format json > "$OUT/notarization.json" 2> "$OUT/notary.log" || true
+          status=$(plutil -extract status raw "$OUT/notarization.json" 2>/dev/null || true)
+          case "$status" in
+            Accepted) echo 'Notarization Accepted';;
+            Invalid) echo 'Notarization Invalid'; exit 1;;
+            *) echo 'Notarization did not return Accepted'; exit 1;;
+          esac
+          xcrun stapler staple "$app" > "$OUT/staple.log" 2>&1 || { echo 'Stapling failed'; exit 1; }
+          xcrun stapler validate "$app" > "$OUT/staple-valid.log" 2>&1 || { echo 'Staple validation failed'; exit 1; }
+          codesign --verify --deep --strict "$app" > "$OUT/codesign.log" 2>&1 || { echo 'App code signature verification failed'; exit 1; }
+          mkdir -p "$OUT/dmg"
+          cp -R "$app" "$OUT/dmg/"
+          ln -s /Applications "$OUT/dmg/Applications"
+          echo 'Constant signed and stapled app passed direct verification'
+      - name: Separate generation, integrity, mount tool, and mount directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$OUT"
+          mkdir -p "$root/results"
+          table="$root/results/matrix.tsv"
+          printf 'image\tcreate\timageinfo\tverify\tlegacy_system\tmodern_system\tlegacy_runner\tmodern_runner\n' > "$table"
+          app_digest() {
+            python3 - "$1" <<'PY'
+          import hashlib, os, pathlib, sys
+          root = pathlib.Path(sys.argv[1]); result = hashlib.sha256()
+          for p in sorted(root.rglob('*')):
+              key = str(p.relative_to(root)).encode()
+              if p.is_symlink():
+                  value = b'L' + os.readlink(p).encode()
+              elif p.is_file():
+                  value = b'F' + hashlib.sha256(p.read_bytes()).digest()
+              else:
+                  continue
+              result.update(key + b'\0' + value + b'\0')
+          print(result.hexdigest())
+          PY
+          }
+          staged=$(app_digest "$root/dmg/$APP_NAME")
+          test "$staged" = "$(app_digest "$root/export/$APP_NAME")"
+          run_probe() {
+            local label="$1"; shift
+            local rc=0 where="$root/results/$label.log"
+            "$@" > "$where" 2>&1 || rc=$?
+            if grep -qi 'corrupt image' "$where"; then reason=corrupt-image
+            elif grep -qi 'no mountable file systems' "$where"; then reason=no-mountable-filesystems
+            elif grep -qi 'resource busy' "$where"; then reason=resource-busy
+            else reason=none-classified; fi
+            printf '%s: exit=%s reason=%s\n' "$label" "$rc" "$reason" >&2
+            if [ "$rc" -eq 0 ]; then printf '0'; else printf '%s:%s' "$rc" "$reason"; fi
+          }
+          probe_mount() {
+            local scheme="$1" route="$2" label="$3" image="$4" place rc check
+            if [ "$scheme" = system ]; then place=$(mktemp -d); else place=$(mktemp -d "$root/mount.XXXXXX"); fi
+            if [ "$route" = legacy ]; then
+              rc=$(run_probe "$label-$route-$scheme-attach" hdiutil attach -nobrowse -readonly -mountpoint "$place" "$image")
+            else
+              rc=$(run_probe "$label-$route-$scheme-attach" diskutil image attach --mountOptions nobrowse --readOnly --mountPoint "$place" "$image")
+            fi
+            if [ "$rc" != 0 ]; then
+              if mount | grep -F " on $place (" >/dev/null; then hdiutil detach "$place" >/dev/null 2>&1 || true; fi
+              rmdir "$place" 2>/dev/null || true
+              printf 'attach-failed-%s' "$rc"; return
+            fi
+            local app="$place/$APP_NAME" info="$place/$APP_NAME/Contents/Info.plist" result='mount-readback-failed'
+            if [ -f "$info" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$info")" = "$VERSION" ] \
+                && [ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$info")" = "$BUILD" ] \
+                && [ "$(readlink "$place/Applications")" = /Applications ] && [ "$(app_digest "$app")" = "$staged" ]; then
+              result='mounted-all-app-bytes-match'
+              check=$(run_probe "$label-$route-$scheme-gatekeeper" spctl -a -t exec -vv "$app")
+              if [ "$check" = 0 ] && grep -q 'Notarized Developer ID' "$root/results/$label-$route-$scheme-gatekeeper.log" \
+                && [ "$(run_probe "$label-$route-$scheme-staple-verify" xcrun stapler validate "$app")" = 0 ] \
+                && [ "$(run_probe "$label-$route-$scheme-code-verify" codesign --verify --deep --strict "$app")" = 0 ]; then
+                result='mounted-signed-app-verified'
+              fi
+            fi
+            if ! hdiutil detach "$place" >/dev/null 2>&1; then result="$result-detach-failed"; fi
+            rmdir "$place" 2>/dev/null || true
+            printf '%s' "$result"
+          }
+          probe() {
+            local label="$1" image="$2" format="$3" create info verify a b c d before after
+            create=$(run_probe "$label-create" hdiutil create -volname Edison -srcfolder "$root/dmg" -fs HFS+ -format "$format" -ov "$image" -quiet)
+            if [ -s "$image" ]; then
+              before=$(shasum -a 256 "$image" | awk '{print $1}')
+              printf 'Bytes for %s: %s, SHA-256 %s\n' "$label" "$(stat -f %z "$image")" "$before"
+              info=$(run_probe "$label-imageinfo" hdiutil imageinfo "$image")
+              verify=$(run_probe "$label-verify" hdiutil verify "$image")
+              a=$(probe_mount system legacy "$label" "$image")
+              b=$(probe_mount system modern "$label" "$image")
+              c=$(probe_mount runner legacy "$label" "$image")
+              d=$(probe_mount runner modern "$label" "$image")
+              after=$(shasum -a 256 "$image" | awk '{print $1}')
+              test "$before" = "$after"
+              printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$create" "$info" "$verify" "$a" "$b" "$c" "$d" >> "$table"
+            else
+              printf '%s\t%s\tmissing\tmissing\tmissing\tmissing\tmissing\tmissing\n' "$label" "$create" >> "$table"
+            fi
+            test "$(app_digest "$root/dmg/$APP_NAME")" = "$staged"
+          }
+          probe signed-original-hfs-udzo "$root/Edison.dmg" UDZO
+          probe signed-control-hfs-udro "$root/Edison-uncompressed.dmg" UDRO
+          cat "$table"
+          grep -q 'mounted-signed-app-verified' "$table"
+      - name: Remove keys, build products, and intermediate logs
+        if: always()
+        run: |
+          if [ -n "${KEYCHAIN:-}" ]; then security delete-keychain "$KEYCHAIN" || true; fi
+          rm -rf "$RUNNER_TEMP/keys" "$RUNNER_TEMP/signing" "$RUNNER_TEMP/identity.log" "$RUNNER_TEMP/release-build"
