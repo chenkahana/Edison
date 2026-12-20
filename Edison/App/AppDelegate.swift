@@ -5,6 +5,7 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let windowRouter = WindowRouter()
     lazy var appState = AppState()
+    let appearanceStore = AppearanceStore()
     private var statusController: StatusBarController?
     // The Hub and editor are AppKit-owned so they can always be opened; SwiftUI only creates
     // scene windows when it chooses to, which left the app with no window to show.
@@ -106,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             backing: .buffered,
             defer: false
         )
-        window.contentViewController = makeHostingController(rootView: HubView())
+        window.contentViewController = makeHostingController(rootView: AppearanceRoot(store: appearanceStore) { HubView() })
         window.setContentSize(HubTheme.shelfWindowSize)
         window.isReleasedWhenClosed = false
         window.isFloatingPanel = true
@@ -120,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func makeEditorWindow() {
         guard editorWindow == nil else { return }
         let window = makeWindow(
-            rootView: EditorWindowView(),
+            rootView: AppearanceRoot(store: appearanceStore) { EditorWindowView() },
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             size: NSSize(width: 1120, height: 760)
         )

@@ -269,12 +269,16 @@ struct VisualEffectView: NSViewRepresentable {
 }
 
 struct HubGlassBackground: View {
+    @Environment(\.appearanceChrome) private var chrome
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack {
-            if reduceTransparency {
+            if let background = chrome.color(.background) {
+                RoundedRectangle(cornerRadius: HubTheme.Radius.window, style: .continuous)
+                    .fill(background)
+            } else if reduceTransparency {
                 RoundedRectangle(cornerRadius: HubTheme.Radius.window, style: .continuous)
                     .fill(HubTheme.opaqueFallback)
             } else {
