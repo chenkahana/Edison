@@ -149,7 +149,7 @@ extension EditorWindowLayoutTests {
     }
 
     @Test("The same preview updates existing Mac windows and closing Settings cancels it")
-    func liveAppearanceAcrossExistingWindows() throws {
+    func liveAppearanceAcrossExistingWindows() async throws {
         _ = NSApplication.shared
         let (name, defaults) = makeTestDefaults(label: "LiveAppearance")
         defer { defaults.removePersistentDomain(forName: name) }
@@ -163,27 +163,29 @@ extension EditorWindowLayoutTests {
             editor.orderOut(nil)
         }
         let windows = [settings, hub, editor]
+        try await Task.sleep(for: .milliseconds(350))
         // An unthemed native window at launch is inherited, not explicitly pinned.
         for window in windows { #expect(window.appearance == nil) }
         store.preview("preset/nightshade")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        try await Task.sleep(for: .milliseconds(350))
         for window in windows {
+            #expect(window.appearance?.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
             #expect(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
         }
         store.apply()
         store.preview("preset/bright")
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        try await Task.sleep(for: .milliseconds(350))
         for window in windows {
             #expect(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
         }
         settings.close()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        try await Task.sleep(for: .milliseconds(350))
         #expect(store.selection == "preset/nightshade")
         #expect(store.previewSelection == nil)
         #expect(hub.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
         #expect(editor.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
         store.restoreSystem()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        try await Task.sleep(for: .milliseconds(350))
         #expect(hub.appearance == nil)
         #expect(editor.appearance == nil)
     }

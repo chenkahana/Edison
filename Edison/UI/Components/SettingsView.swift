@@ -104,7 +104,7 @@ struct SettingsView: View {
                     }
 
                 List(filteredPanes, selection: $selectedPane) { pane in
-                    Label(pane.title, systemImage: pane.icon)
+                    sidebarLabel(for: pane)
                         .tag(Optional(pane))
                 }
                 .listStyle(.sidebar)
@@ -173,6 +173,20 @@ struct SettingsView: View {
             if shortcutIssues.isEmpty {
                 appState.save(shortcuts: newValue)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func sidebarLabel(for pane: SettingsPane) -> some View {
+        if let text = chrome.color(.text), let icon = chrome.color(.muted) {
+            let selected = effectiveSelectedPane == pane
+            Label {
+                Text(pane.title).fontWeight(selected ? .semibold : .regular).foregroundStyle(text)
+            } icon: {
+                Image(systemName: pane.icon).foregroundStyle(selected ? chrome.color(.accent, or: icon) : icon)
+            }
+        } else {
+            Label(pane.title, systemImage: pane.icon)
         }
     }
 

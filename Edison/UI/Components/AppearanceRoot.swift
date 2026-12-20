@@ -48,7 +48,8 @@ struct AppearanceRoot<Content: View>: View {
             .environment(\.appearanceChrome, chrome)
             .tint(chrome.color(.accent))
             .environment(\.colorScheme, scheme ?? systemScheme)
-        let probe = AppearanceWindowBridge(scheme: palette?.scheme, onClose: cancelIfSettings)
+        let probe = AppearanceWindowBridge(store: store, cancelPreviewOnClose: cancelPreviewOnClose,
+                                           increasedContrast: increaseContrast)
         return tinted
             .background(probe.frame(width: 0, height: 0).allowsHitTesting(false))
             .onReceive(contrastChanges) { _ in
@@ -60,32 +61,43 @@ struct AppearanceRoot<Content: View>: View {
         NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
     }
 
-    private func cancelIfSettings() {
-        if cancelPreviewOnClose { store.cancel() }
-    }
-
 }
 
 /// The non-activating Hub and the editor use AppKit-owned windows. Keep their native controls
 /// and titlebars in the same scheme as SwiftUI, without changing NSApp.appearance.
 private struct AppearanceWindowBridge: NSViewRepresentable {
-    var scheme: AppearanceScheme?
-    var onClose: (() -> Void)?
+    let store: AppearanceStore
+    let cancelPreviewOnClose: Bool
+    let increasedContrast: Bool
 
     func makeNSView(context: Context) -> WindowProbe { WindowProbe() }
 
     func updateNSView(_ view: WindowProbe, context: Context) {
-        view.scheme = scheme
-        view.onClose = onClose
-        DispatchQueue.main.async { [weak view] in view?.syncAppearance() }
+        view.bind(store, cancelPreviewOnClose: cancelPreviewOnClose, increasedContrast: increasedContrast)
     }
 
     final class WindowProbe: NSView {
-        var scheme: AppearanceScheme?
-        var onClose: (() -> Void)?
+        private weak var store: AppearanceStore?
+        private var observation: AnyCancellable?
+        private var cancelPreviewOnClose = false
+        private var increasedContrast = false
         private var oldAppearance: NSAppearance?
         private var ownsOverride = false
         private weak var attached: NSWindow?
+
+        func bind(_ store: AppearanceStore, cancelPreviewOnClose: Bool, increasedContrast: Bool) {
+            self.cancelPreviewOnClose = cancelPreviewOnClose
+            self.increasedContrast = increasedContrast
+            if self.store !== store {
+                self.store = store
+                // Native windows observe the shared store directly. Do not depend on SwiftUI
+                // diffing a zero-size background to deliver a chrome change to an existing window.
+                observation = store.objectWillChange.sink { [weak self] in
+                    DispatchQueue.main.async { [weak self] in self?.syncAppearance() }
+                }
+            }
+            DispatchQueue.main.async { [weak self] in self?.syncAppearance() }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -103,15 +115,14 @@ private struct AppearanceWindowBridge: NSViewRepresentable {
             syncAppearance()
         }
 
-        func syncAppearance() {
+        private func syncAppearance() {
             guard let window else { return }
-            if let scheme {
+            if let scheme = store?.activePalette?.scheme {
                 if !ownsOverride { oldAppearance = window.appearance }
                 ownsOverride = true
-                let increased = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
                 let name: NSAppearance.Name = scheme == .dark
-                    ? (increased ? .accessibilityHighContrastDarkAqua : .darkAqua)
-                    : (increased ? .accessibilityHighContrastAqua : .aqua)
+                    ? (increasedContrast ? .accessibilityHighContrastDarkAqua : .darkAqua)
+                    : (increasedContrast ? .accessibilityHighContrastAqua : .aqua)
                 if window.appearance?.name != name { window.appearance = NSAppearance(named: name) }
             } else if ownsOverride {
                 window.appearance = oldAppearance
@@ -120,7 +131,9 @@ private struct AppearanceWindowBridge: NSViewRepresentable {
             }
         }
 
-        @objc private func closed(_ notification: Notification) { onClose?() }
+        @objc private func closed(_ notification: Notification) {
+            if cancelPreviewOnClose { store?.cancel() }
+        }
     }
 }
 
