@@ -88,4 +88,70 @@ struct EditorWindowLayoutTests {
         try data.write(to: url, options: .atomic)
     }
 }
+
+extension EditorWindowLayoutTests {
+    @Test("Capture native appearance views and verify editor export is theme independent")
+    func renderSharedAppearances() throws {
+        guard ProcessInfo.processInfo.environment["EDISON_UI_ARTIFACTS"] != nil else { return }
+        let appState = AppState(enableRuntimeServices: false)
+        let (name, defaults) = makeTestDefaults(label: "AppearanceShots")
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = AppearanceStore(defaults: defaults)
+        let directory = Self.outputDirectory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        appState.captureCoordinator.setHistoryItems([
+            makeTextItem("Launch notes • review copy"), makeTextItem("Edison keeps your recent clipboard items."),
+            makeTextItem("https://example.com/release"), makeTextItem("Spacing, contrast, and keyboard focus")
+        ])
+        let session = ScreenshotSession(draft: ScreenshotDraft(
+            baseImageData: makeTestImageData(size: NSSize(width: 900, height: 550)),
+            fileNameHint: "Synthetic screenshot"
+        ))
+        appState.captureCoordinator.activeScreenshotSession = session
+        let before = try session.renderedPNGData()
+        for (id, label) in [("nightshade", "dracula"), ("bright", "bright")] {
+            store.preview("preset/\(id)")
+            let palette = try #require(store.activePalette)
+            try appearanceShot(
+                AppearanceRoot(store: store) { HubView().environmentObject(appState) },
+                size: NSSize(width: 1100, height: HubTheme.shelfWindowSize.height),
+                scheme: palette.scheme, url: directory.appendingPathComponent("theme-\(label)-hub.png")
+            )
+            try appearanceShot(
+                AppearanceRoot(store: store) { EditorWindowView().environmentObject(appState) },
+                size: NSSize(width: 1000, height: 680), scheme: palette.scheme,
+                url: directory.appendingPathComponent("theme-\(label)-editor.png")
+            )
+            #expect(try session.renderedPNGData() == before)
+        }
+        let dracula = try #require(store.presets.first { $0.id == "nightshade" })
+        store.preview("preset/nightshade")
+        try appearanceShot(AppearanceRoot(store: store) { AppearanceSettingsPane().padding(20) },
+                           size: NSSize(width: 720, height: 450), scheme: .dark,
+                           url: directory.appendingPathComponent("theme-dracula-settings.png"))
+        var invalidSeed = dracula.palette
+        invalidSeed.normal["main"] = "#FFFFFF"
+        try appearanceShot(AppearanceRoot(store: store) {
+            AppearanceThemeEditor(seed: AppearanceEditorSeed(name: "My Lavender", palette: invalidSeed), store: store)
+        }, size: NSSize(width: 510, height: 610), scheme: .dark,
+           url: directory.appendingPathComponent("theme-invalid-custom.png"))
+        store.cancel()
+        #expect(store.activePalette == nil)
+    }
+
+    private func appearanceShot<Content: View>(_ content: Content, size: NSSize,
+                                               scheme: AppearanceScheme, url: URL) throws {
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []
+        host.frame = NSRect(origin: .zero, size: size)
+        host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        host.layoutSubtreeIfNeeded()
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        try png.write(to: url, options: .atomic)
+    }
+}
+
 #endif

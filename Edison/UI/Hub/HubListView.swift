@@ -80,6 +80,7 @@ struct HubListView: View {
 // MARK: - HubListRowView
 
 struct HubListRowView: View {
+    @Environment(\.appearanceChrome) private var chrome
     let item: ClipboardItem
     @FocusState.Binding var focusedField: HubFocusTarget?
     let collections: [ItemCollection]
@@ -142,12 +143,12 @@ struct HubListRowView: View {
         .frame(maxWidth: .infinity, minHeight: 72, alignment: .leading)
         .background(
             rowShape
-                .fill(isSelected ? HubTheme.selectionFill : HubTheme.cardFill)
+                .fill(isSelected ? chrome.color(.main, or: HubTheme.selectionFill) : chrome.color(.surface, or: HubTheme.cardFill))
         )
         .overlay(
             rowShape
                 .strokeBorder(
-                    isSelected ? HubTheme.selectionStroke : HubTheme.glassStroke.opacity(0.55),
+                    isSelected ? chrome.color(.accent, or: HubTheme.selectionStroke) : HubTheme.glassStroke.opacity(0.55),
                     lineWidth: isSelected ? 2 : 1
                 )
         )

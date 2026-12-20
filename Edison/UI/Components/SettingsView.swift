@@ -3,6 +3,7 @@ import SwiftUI
 
 private enum SettingsPane: String, CaseIterable, Identifiable {
     case general
+    case appearance
     case shortcuts
     case capture
     case editor
@@ -15,6 +16,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .general: return "General"
+        case .appearance: return "Appearance"
         case .shortcuts: return "Keyboard Shortcuts"
         case .capture: return "Capture"
         case .editor: return "Editor"
@@ -27,6 +29,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .general: return "gear"
+        case .appearance: return "circle.lefthalf.filled"
         case .shortcuts: return "keyboard"
         case .capture: return "camera.viewfinder"
         case .editor: return "slider.horizontal.3"
@@ -39,6 +42,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
     var keywords: [String] {
         switch self {
         case .general: return ["launch", "login", "startup"]
+        case .appearance: return ["color", "theme", "accent", "dark", "light", "contrast"]
         case .shortcuts: return ["keyboard", "hotkey", "shortcut"]
         case .capture: return ["screenshot", "save folder", "filename"]
         case .editor: return ["annotation", "blur", "style", "window size"]
@@ -51,6 +55,8 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
 
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
+    @EnvironmentObject private var appearance: AppearanceStore
+    @Environment(\.appearanceChrome) private var chrome
 
     @State private var selectedPane: SettingsPane?
     @AppStorage("edison.settings.lastPane") private var lastPaneRaw = SettingsPane.general.rawValue
@@ -102,6 +108,7 @@ struct SettingsView: View {
                         .tag(Optional(pane))
                 }
                 .listStyle(.sidebar)
+                .scrollContentBackground(chrome.palette == nil ? .automatic : .hidden)
 
                 HStack {
                     Button("Restore All Defaults…") {
@@ -115,6 +122,7 @@ struct SettingsView: View {
                     editableSettings = .default
                     editableShortcuts = .default
                     appState.restoreDefaultSettings()
+                    appearance.restoreSystem()
                     appState.save(shortcuts: .default)
                 }
                 Button("Cancel", role: .cancel) {}
@@ -123,6 +131,7 @@ struct SettingsView: View {
             }
             .padding(HubTheme.Space.x4)
             .frame(minWidth: 240)
+            .background(chrome.color(.main) ?? Color.clear)
         } detail: {
             ScrollView {
                 detailView(for: effectiveSelectedPane)
@@ -131,7 +140,7 @@ struct SettingsView: View {
             }
             // Settings is a tool, not a showcase: opaque for readability (hig-extras).
             // Glass stays in the Hub and editor, where it is Edison's brand.
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(chrome.color(.background, or: Color(nsColor: .windowBackgroundColor)))
         }
         .frame(width: 960, height: 720)
         .onAppear {
@@ -168,7 +177,7 @@ struct SettingsView: View {
     }
 
     private var restoreAllDefaultsScope: String {
-        let scope = "Every setting and keyboard shortcut goes back to its default."
+        let scope = "Every setting and keyboard shortcut goes back to its default. Edison returns to System appearance and keeps your saved themes."
         let limit = AppSettings.default.privacy.historyLimit
         let excess = appState.historyItems.count - limit
         guard excess > 0 else { return scope }
@@ -190,6 +199,8 @@ struct SettingsView: View {
             switch pane {
             case .general:
                 generalPane
+            case .appearance:
+                AppearanceSettingsPane()
             case .shortcuts:
                 shortcutsPane
             case .capture:
@@ -481,6 +492,8 @@ struct SettingsView: View {
         switch pane {
         case .general:
             editableSettings.general = AppSettings.default.general
+        case .appearance:
+            appearance.restoreSystem()
         case .shortcuts:
             editableShortcuts = .default
             appState.save(shortcuts: .default)

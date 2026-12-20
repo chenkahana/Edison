@@ -90,6 +90,7 @@ struct HubShelfView: View {
 // MARK: - HubShelfCardView
 
 struct HubShelfCardView: View {
+    @Environment(\.appearanceChrome) private var chrome
     let item: ClipboardItem
     @FocusState.Binding var focusedField: HubFocusTarget?
     let sideLength: CGFloat
@@ -147,12 +148,12 @@ struct HubShelfCardView: View {
         .frame(width: sideLength, height: sideLength, alignment: .topLeading)
         .background(
             cardShape
-                .fill(isSelected ? HubTheme.selectionFill : HubTheme.cardFill)
+                .fill(isSelected ? chrome.color(.main, or: HubTheme.selectionFill) : chrome.color(.surface, or: HubTheme.cardFill))
         )
         .overlay(
             cardShape
                 .strokeBorder(
-                    isSelected ? HubTheme.selectionStroke : HubTheme.glassStroke.opacity(isHovered ? 0.9 : 0.55),
+                    isSelected ? chrome.color(.accent, or: HubTheme.selectionStroke) : HubTheme.glassStroke.opacity(isHovered ? 0.9 : 0.55),
                     lineWidth: isSelected ? 2 : 1
                 )
         )
