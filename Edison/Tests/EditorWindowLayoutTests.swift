@@ -148,6 +148,33 @@ extension EditorWindowLayoutTests {
         #expect(store.activePalette == nil)
     }
 
+    @Test("Render real Hub controls with distinct focus and selection in light and dark")
+    func renderHubDesignLanguage() throws {
+        guard ProcessInfo.processInfo.environment["EDISON_UI_ARTIFACTS"] != nil else { return }
+        _ = NSApplication.shared
+        let code = "func checkToken() {\n\tlet token = \"A0O02\"\n}"
+        let item = makeTextItem(code)
+        #expect(item.contentKind == .code)
+        #expect(HubCodePreview.displayText(code).contains("A0O02"))
+        let directory = Self.outputDirectory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        for scheme: AppearanceScheme in [.light, .dark] {
+            for focus in [false, true] {
+                try appearanceShot(
+                    HubDesignLanguageFixture(item: item, requestFocus: focus)
+                        .environment(\.colorScheme, scheme == .dark ? .dark : .light),
+                    size: NSSize(width: 540, height: 270), scheme: scheme,
+                    url: directory.appendingPathComponent("hub-language-\(scheme.rawValue)-\(focus ? "focused" : "selected").png"),
+                    attachToWindow: true
+                )
+            }
+            let before = try Data(contentsOf: directory.appendingPathComponent("hub-language-\(scheme.rawValue)-selected.png"))
+            let after = try Data(contentsOf: directory.appendingPathComponent("hub-language-\(scheme.rawValue)-focused.png"))
+            #expect(before != after, "Keyboard focus should change the rendered pixels")
+        }
+    }
+
     @Test("The same preview updates existing Mac windows and closing Settings cancels it")
     func liveAppearanceAcrossExistingWindows() async throws {
         _ = NSApplication.shared
@@ -228,6 +255,36 @@ extension EditorWindowLayoutTests {
         host.cacheDisplay(in: host.bounds, to: rep)
         let png = try #require(rep.representation(using: .png, properties: [:]))
         try png.write(to: url, options: .atomic)
+    }
+}
+
+/// Mounts the real shelf card on real Hub glass. Selection stays on; SwiftUI focus is
+/// requested independently. Public fixture text only, with no system clipboard accesses.
+private struct HubDesignLanguageFixture: View {
+    let item: ClipboardItem
+    let requestFocus: Bool
+    @FocusState private var focusedField: HubFocusTarget?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            HubGlassBackground()
+            HubShelfCardView(
+                item: item, focusedField: $focusedField, sideLength: 188,
+                collections: [], isSelected: true, quickPasteNumber: 1,
+                isInCollection: { _ in false }, onSelect: {}, onActivate: {},
+                onPasteAsPlainText: {}, onCopy: {}, onToggleFavorite: {},
+                onToggleCollectionMembership: { _ in }, onExport: {}, onShare: {}, onDelete: {},
+                makeDragItemProvider: { NSItemProvider() }
+            )
+            .padding(28)
+        }
+        .task {
+            guard requestFocus else { return }
+            // Let the hosting window and the focusable card register first.
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            focusedField = .card(item.id)
+        }
     }
 }
 
