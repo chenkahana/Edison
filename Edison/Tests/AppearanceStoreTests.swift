@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Testing
 @testable import Edison
@@ -14,6 +15,16 @@ struct AppearanceStoreTests {
             #expect(preset.palette.problems(increasedContrast: false).isEmpty)
             #expect(preset.palette.problems(increasedContrast: true).isEmpty)
         }
+    }
+
+    @Test func stockResourceBytesMatchGeneratedDesignPin() throws {
+        let resource = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Resources/catalog.generated.json")
+        let bytes = try Data(contentsOf: resource)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        #expect(digest == "a0c29f0d180b745860131c9525739399e7f51ea4e640e755f516cf70630d8e63",
+                "Stock values are owned by design. Regenerate this exact artifact from the reviewed design revision; do not edit it here.")
     }
 
     @Test func previewEveryPresetAndPersistOnlyOnApply() throws {
