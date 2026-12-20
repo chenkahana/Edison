@@ -322,6 +322,7 @@ struct HubView: View {
                     action: appState.undoDelete
                 )
                 .padding(.bottom, HubTheme.Space.x5)
+                .compositingGroup()
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             .animation(HubTheme.Anim.motion(HubTheme.Anim.toast), value: appState.showDeleteUndoToast)
