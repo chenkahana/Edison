@@ -424,6 +424,7 @@ struct HubView: View {
                                         sideLength: cardSide,
                                         collections: appState.collections,
                                         isSelected: item.id == selectedItem?.id,
+                                        isKeyboardFocused: focusedField == .card(item.id),
                                         quickPasteNumber: showsQuickPasteBadges && index < 9 ? index + 1 : nil,
                                         isInCollection: { collectionID in
                                             appState.collectionContains(item.id, collectionID: collectionID)

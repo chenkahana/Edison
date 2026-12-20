@@ -42,6 +42,7 @@ struct HubShelfView: View {
                             sideLength: sideLength,
                             collections: collections,
                             isSelected: item.id == selectedItem?.id,
+                            isKeyboardFocused: focusedField == .card(item.id),
                             quickPasteNumber: showsQuickPasteBadges && index < 9 ? index + 1 : nil,
                             isInCollection: { collectionID in
                                 isInCollection(item.id, collectionID)
@@ -96,6 +97,7 @@ struct HubShelfCardView: View {
     let sideLength: CGFloat
     let collections: [ItemCollection]
     let isSelected: Bool
+    let isKeyboardFocused: Bool
     var quickPasteNumber: Int?
     let isInCollection: (UUID) -> Bool
     let onSelect: () -> Void
@@ -163,7 +165,7 @@ struct HubShelfCardView: View {
         )
         .clipShape(cardShape)
         .overlay {
-            if focusedField == .card(item.id) {
+            if isKeyboardFocused {
                 HubTheme.cardFocusOutline(cardShape)
             }
         }
