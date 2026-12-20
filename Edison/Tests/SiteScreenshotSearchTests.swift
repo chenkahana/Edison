@@ -135,6 +135,17 @@ struct SiteScreenshotSearchTests {
         }
     }
 
+    @Test("Shelf cards fit below a wrapped Hub header, leaving both focus edges inside the rail")
+    func shelfCardsFitShortRail() {
+        let available: CGFloat = 142
+        let side = HubTheme.shelfCardSide(for: available)
+        #expect(side == 130)
+        #expect(side + HubTheme.Space.x1 + HubTheme.Space.x2 == available)
+        #expect(HubTheme.shelfCardSide(for: 210) == HubTheme.cardSide(for: 210))
+        #expect(HubTheme.shelfCardSide(for: 400) == HubTheme.maximumCardSide)
+        #expect(HubTheme.shelfCardSide(for: 0) == 0)
+    }
+
     @Test("Actual Edison Hub accepts search, Tab and reverse Tab in a real non-activating panel")
     func hubKeyboardRoundTrip() throws {
         guard ProcessInfo.processInfo.environment["EDISON_UI_ARTIFACTS"] != nil else { return }
