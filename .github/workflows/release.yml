@@ -228,12 +228,13 @@ jobs:
           mkdir -p "$OUT/dmg"
           cp -R "$OUT/export/$APP_NAME" "$OUT/dmg/"
           ln -s /Applications "$OUT/dmg/Applications"
-          hdiutil create -volname Edison -srcfolder "$OUT/dmg" -fs HFS+ -format UDZO -ov "$OUT/Edison.dmg" -quiet
+          hdiutil create -volname Edison -srcfolder "$OUT/dmg" -fs HFS+ -format UDRO -ov "$OUT/Edison.dmg" -quiet
           (cd "$OUT" && shasum -a 256 Edison.dmg > Edison.dmg.sha256 && cat Edison.dmg.sha256)
           echo "SIGNATURE=$("$SPARKLE_BIN/sign_update" -p --ed-key-file "$SPARKLE_KEY_FILE" "$OUT/Edison.dmg")" >> "$GITHUB_ENV"
 
       - name: Verify the DMG
         run: |
+          hdiutil verify "$OUT/Edison.dmg"
           mount=$(mktemp -d)
           hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$OUT/Edison.dmg" > /dev/null
           trap 'hdiutil detach -quiet "$mount"' EXIT
