@@ -144,6 +144,12 @@ enum HubTheme {
         return min(maximumCardSide, max(minimumCardSide, target))
     }
 
+    /// The horizontal Shelf cannot scroll vertically. On a narrow screen the header wraps,
+    /// so the available rail height beats the grid's preferred minimum card size.
+    static func shelfCardSide(for availableHeight: CGFloat) -> CGFloat {
+        min(maximumCardSide, max(0, floor(availableHeight - Space.x2 - Space.x1)))
+    }
+
     /// The real line height for a system font at this size/weight (ascender − descender + leading),
     /// for callers that divide an available height by a line's height to get a line count — so that
     /// number tracks the font actually drawn instead of a constant that drifts from it.

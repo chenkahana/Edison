@@ -356,7 +356,7 @@ struct HubView: View {
                         items: items,
                         selectedItem: selectedItem,
                         focusedField: $focusedField,
-                        sideLength: cardSide,
+                        sideLength: HubTheme.shelfCardSide(for: proxy.size.height),
                         hubOpenSequence: hubOpenSequence,
                         showsQuickPasteBadges: showsQuickPasteBadges,
                         collections: appState.collections,

@@ -66,6 +66,7 @@ struct HubShelfView: View {
                     }
                 }
                 .padding(.horizontal, HubTheme.Space.x1)
+                .padding(.top, HubTheme.Space.x1)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .clipped()
