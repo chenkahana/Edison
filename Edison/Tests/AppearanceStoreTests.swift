@@ -7,8 +7,8 @@ struct AppearanceStoreTests {
     @Test func pinnedCatalogPassesContrast() throws {
         let catalog = try #require(AppearanceCatalog.bundled)
         #expect(catalog.schemaVersion == 1)
-        #expect(catalog.catalogVersion == "0.1.0-proposal.2")
-        #expect(catalog.sourceSHA256 == "e43a65f6a54b4569c862a90f40a972add16d75709c7bff836f7b46a3f6ef2934")
+        #expect(catalog.catalogVersion == "0.1.0-proposal.3")
+        #expect(catalog.sourceSHA256 == "6fffe97e399545cf2707ad8a0c068619effb830cea0c4d8f15ade093100da620")
         #expect(catalog.presets.map(\.id) == ["noir", "bright", "nightshade", "neon", "linen", "tide"])
         for preset in catalog.presets {
             #expect(preset.palette.problems(increasedContrast: false).isEmpty)
@@ -49,7 +49,7 @@ struct AppearanceStoreTests {
         let store = AppearanceStore(defaults: defaults)
         let seed = try #require(store.presets.first { $0.id == "nightshade" })
         var colors = seed.palette.normal
-        colors["main"] = "#272137"
+        colors["main"] = "#242120"
         let created = try #require(AppearancePalette.custom(scheme: seed.palette.scheme, colors: colors).palette)
         let id = UUID()
         store.previewDraft(created)
@@ -58,14 +58,14 @@ struct AppearanceStoreTests {
         store.cancel()
         #expect(store.activePalette == nil)
         #expect(!store.save(LocalAppearanceTheme(id: id, name: " \n", palette: created)))
-        #expect(store.save(LocalAppearanceTheme(id: id, name: " My Lavender ", palette: created)))
+        #expect(store.save(LocalAppearanceTheme(id: id, name: " My Amber ", palette: created)))
         let relaunched = AppearanceStore(defaults: defaults)
-        #expect(relaunched.customThemes.first?.name == "My Lavender")
-        #expect(relaunched.activePalette?.normal["main"] == "#272137")
-        #expect(relaunched.save(LocalAppearanceTheme(id: id, name: "Lavender Edit", palette: created)))
-        #expect(relaunched.customThemes.map(\.name) == ["Lavender Edit"])
+        #expect(relaunched.customThemes.first?.name == "My Amber")
+        #expect(relaunched.activePalette?.normal["main"] == "#242120")
+        #expect(relaunched.save(LocalAppearanceTheme(id: id, name: "Amber Edit", palette: created)))
+        #expect(relaunched.customThemes.map(\.name) == ["Amber Edit"])
         let duplicate = UUID()
-        #expect(relaunched.save(LocalAppearanceTheme(id: duplicate, name: "Lavender Copy", palette: created)))
+        #expect(relaunched.save(LocalAppearanceTheme(id: duplicate, name: "Amber Copy", palette: created)))
         relaunched.delete(duplicate)
         #expect(relaunched.selection == "system")
         #expect(relaunched.customThemes.map(\.id) == [id])

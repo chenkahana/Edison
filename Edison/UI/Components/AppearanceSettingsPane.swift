@@ -24,13 +24,16 @@ struct AppearanceSettingsPane: View {
             HStack {
                 Text("My Themes").font(.headline)
                 Spacer()
-                Menu("New Theme…") {
+                Menu {
                     ForEach(store.presets) { preset in
                         Button("Start with \(preset.name)") {
                             edit = AppearanceEditorSeed(name: "My \(preset.name)", palette: preset.palette)
                         }
                     }
+                } label: {
+                    Label("New Theme…", systemImage: "plus")
                 }
+                .fixedSize()
                 .disabled(store.presets.isEmpty)
             }
             if store.customThemes.isEmpty {
@@ -59,9 +62,11 @@ struct AppearanceSettingsPane: View {
                 Spacer()
                 Button("Cancel") { store.cancel() }
                     .disabled(store.previewSelection == nil)
-                Button("Apply") { store.apply() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(store.previewSelection == nil)
+                if let fill = chrome.color(.accentFill), let label = chrome.color(.onAccent), store.previewSelection != nil {
+                    applyButton.buttonStyle(AppearanceFilledButtonStyle(fill: fill, label: label))
+                } else {
+                    applyButton.disabled(store.previewSelection == nil)
+                }
             }
         }
         .sheet(item: $edit, onDismiss: { store.previewDraft(nil) }) { seed in
@@ -77,6 +82,10 @@ struct AppearanceSettingsPane: View {
                  : "This removes the theme from this Mac.")
         }
         .onDisappear { store.cancel() }
+    }
+
+    private var applyButton: some View {
+        Button("Apply") { store.apply() }.keyboardShortcut(.defaultAction)
     }
 
     private func choice(_ name: String, note: String, palette: AppearancePalette?, token: String) -> some View {

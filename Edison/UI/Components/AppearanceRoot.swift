@@ -35,6 +35,7 @@ struct AppearanceRoot<Content: View>: View {
     @ObservedObject var store: AppearanceStore
     var cancelPreviewOnClose = false
     @ViewBuilder var content: () -> Content
+    @Environment(\.colorScheme) private var systemScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
 
@@ -46,7 +47,7 @@ struct AppearanceRoot<Content: View>: View {
             .environmentObject(store)
             .environment(\.appearanceChrome, chrome)
             .tint(chrome.color(.accent))
-            .preferredColorScheme(scheme)
+            .environment(\.colorScheme, scheme ?? systemScheme)
         let probe = AppearanceWindowBridge(scheme: palette?.scheme, onClose: cancelIfSettings)
         return tinted
             .background(probe.frame(width: 0, height: 0).allowsHitTesting(false))

@@ -103,17 +103,19 @@ extension EditorWindowLayoutTests {
             makeTextItem("Launch notes • review copy"), makeTextItem("Edison keeps your recent clipboard items."),
             makeTextItem("https://example.com/release"), makeTextItem("Spacing, contrast, and keyboard focus")
         ])
+        let fixtureURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/edison-site-screenshot.jpg")
         let session = ScreenshotSession(draft: ScreenshotDraft(
-            baseImageData: makeTestImageData(size: NSSize(width: 900, height: 550)),
-            fileNameHint: "Synthetic screenshot"
+            baseImageData: try Data(contentsOf: fixtureURL), fileNameHint: "Public Edison site fixture"
         ))
         let ink = CodableColor(red: 1, green: 0.58, blue: 0.1)
         session.commit(snapshot: ScreenshotDocumentSnapshot(cropRect: nil, annotations: [
-            ScreenshotAnnotation(kind: .rectangle, rect: CGRect(x: 285, y: 170, width: 330, height: 200), color: ink)
+            ScreenshotAnnotation(kind: .rectangle, rect: CGRect(x: 360, y: 300, width: 580, height: 200), color: ink)
         ]))
         appState.captureCoordinator.activeScreenshotSession = session
         let before = try session.renderedPNGData()
-        for (id, label) in [("nightshade", "dracula"), ("bright", "bright")] {
+        for (id, label) in [("nightshade", "darcula"), ("bright", "bright")] {
             store.preview("preset/\(id)")
             let palette = try #require(store.activePalette)
             try appearanceShot(
@@ -129,27 +131,95 @@ extension EditorWindowLayoutTests {
             #expect(session.currentSnapshot.annotations.first?.color == ink)
             #expect(try session.renderedPNGData() == before)
         }
-        let dracula = try #require(store.presets.first { $0.id == "nightshade" })
+        let darcula = try #require(store.presets.first { $0.id == "nightshade" })
         store.preview("preset/nightshade")
-        try appearanceShot(AppearanceRoot(store: store) { AppearanceSettingsPane().padding(20) },
-                           size: NSSize(width: 720, height: 450), scheme: .dark,
-                           url: directory.appendingPathComponent("theme-dracula-settings.png"))
-        var invalidSeed = dracula.palette
+        defaults.set("appearance", forKey: "edison.settings.lastPane")
+        try appearanceShot(AppearanceRoot(store: store) {
+            SettingsView().environmentObject(appState).defaultAppStorage(defaults)
+        }, size: NSSize(width: 960, height: 720), scheme: .dark,
+           url: directory.appendingPathComponent("theme-darcula-settings.png"), attachToWindow: true)
+        var invalidSeed = darcula.palette
         invalidSeed.normal["main"] = "#FFFFFF"
         try appearanceShot(AppearanceRoot(store: store) {
-            AppearanceThemeEditor(seed: AppearanceEditorSeed(name: "My Lavender", palette: invalidSeed), store: store)
+            AppearanceThemeEditor(seed: AppearanceEditorSeed(name: "My Amber", palette: invalidSeed), store: store)
         }, size: NSSize(width: 510, height: 610), scheme: .dark,
            url: directory.appendingPathComponent("theme-invalid-custom.png"))
         store.cancel()
         #expect(store.activePalette == nil)
     }
 
+    @Test("The same preview updates existing Mac windows and closing Settings cancels it")
+    func liveAppearanceAcrossExistingWindows() throws {
+        _ = NSApplication.shared
+        let (name, defaults) = makeTestDefaults(label: "LiveAppearance")
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = AppearanceStore(defaults: defaults)
+        let settings = appearanceFixtureWindow(store, cancelOnClose: true)
+        let hub = appearanceFixtureWindow(store)
+        let editor = appearanceFixtureWindow(store)
+        defer {
+            settings.orderOut(nil)
+            hub.orderOut(nil)
+            editor.orderOut(nil)
+        }
+        let windows = [settings, hub, editor]
+        // An unthemed native window at launch is inherited, not explicitly pinned.
+        for window in windows { #expect(window.appearance == nil) }
+        store.preview("preset/nightshade")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        for window in windows {
+            #expect(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        }
+        store.apply()
+        store.preview("preset/bright")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        for window in windows {
+            #expect(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
+        }
+        settings.close()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        #expect(store.selection == "preset/nightshade")
+        #expect(store.previewSelection == nil)
+        #expect(hub.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        #expect(editor.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        store.restoreSystem()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        #expect(hub.appearance == nil)
+        #expect(editor.appearance == nil)
+    }
+
+    private func appearanceFixtureWindow(_ store: AppearanceStore, cancelOnClose: Bool = false) -> NSWindow {
+        let host = NSHostingView(rootView: AppearanceRoot(store: store, cancelPreviewOnClose: cancelOnClose) {
+            Text("Theme fixture").frame(width: 160, height: 100)
+        })
+        let frame = NSRect(x: -10_000, y: -10_000, width: 160, height: 100)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        return window
+    }
+
     private func appearanceShot<Content: View>(_ content: Content, size: NSSize,
-                                               scheme: AppearanceScheme, url: URL) throws {
+                                               scheme: AppearanceScheme, url: URL,
+                                               attachToWindow: Bool = false) throws {
         let host = NSHostingView(rootView: content)
         host.sizingOptions = []
         host.frame = NSRect(origin: .zero, size: size)
-        host.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        host.appearance = appearance
+        let window: NSWindow? = attachToWindow
+            ? NSWindow(contentRect: host.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            : nil
+        if let window {
+            window.isReleasedWhenClosed = false
+            window.appearance = appearance
+            window.contentView = host
+            window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+            window.orderFrontRegardless()
+        }
+        defer { window?.orderOut(nil) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.8))
         host.layoutSubtreeIfNeeded()
         let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
