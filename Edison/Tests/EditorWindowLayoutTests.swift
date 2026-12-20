@@ -107,6 +107,10 @@ extension EditorWindowLayoutTests {
             baseImageData: makeTestImageData(size: NSSize(width: 900, height: 550)),
             fileNameHint: "Synthetic screenshot"
         ))
+        let ink = CodableColor(red: 1, green: 0.58, blue: 0.1)
+        session.commit(snapshot: ScreenshotDocumentSnapshot(cropRect: nil, annotations: [
+            ScreenshotAnnotation(kind: .rectangle, rect: CGRect(x: 285, y: 170, width: 330, height: 200), color: ink)
+        ]))
         appState.captureCoordinator.activeScreenshotSession = session
         let before = try session.renderedPNGData()
         for (id, label) in [("nightshade", "dracula"), ("bright", "bright")] {
@@ -122,6 +126,7 @@ extension EditorWindowLayoutTests {
                 size: NSSize(width: 1000, height: 680), scheme: palette.scheme,
                 url: directory.appendingPathComponent("theme-\(label)-editor.png")
             )
+            #expect(session.currentSnapshot.annotations.first?.color == ink)
             #expect(try session.renderedPNGData() == before)
         }
         let dracula = try #require(store.presets.first { $0.id == "nightshade" })

@@ -61,16 +61,24 @@ private struct EditorSessionView: View {
         EditorZoom.pinch(baseZoom: zoom, magnification: pinchMagnification)
     }
 
-    private static let palette: [(name: String, color: CodableColor)] = [
-        ("Red", .systemRed),
-        ("Orange", .systemOrange),
-        ("Yellow", CodableColor(nsColor: .systemYellow)),
-        ("Green", CodableColor(nsColor: .systemGreen)),
-        ("Blue", CodableColor(nsColor: .systemBlue)),
-        ("Purple", CodableColor(nsColor: .systemPurple)),
-        ("White", CodableColor(red: 1, green: 1, blue: 1)),
-        ("Black", CodableColor(red: 0.08, green: 0.08, blue: 0.09))
-    ]
+    // Resolve dynamic system colors in the application's OS appearance, not the themed window.
+    // The selected annotation RGB is document data and must not depend on the chrome theme.
+    private static let palette: [(name: String, color: CodableColor)] = {
+        var swatches: [(String, CodableColor)] = []
+        NSApplication.shared.effectiveAppearance.performAsCurrentDrawingAppearance {
+            swatches = [
+                ("Red", .systemRed),
+                ("Orange", .systemOrange),
+                ("Yellow", CodableColor(nsColor: .systemYellow)),
+                ("Green", CodableColor(nsColor: .systemGreen)),
+                ("Blue", CodableColor(nsColor: .systemBlue)),
+                ("Purple", CodableColor(nsColor: .systemPurple)),
+                ("White", CodableColor(red: 1, green: 1, blue: 1)),
+                ("Black", CodableColor(red: 0.08, green: 0.08, blue: 0.09))
+            ]
+        }
+        return swatches
+    }()
 
     private var style: AnnotationStyleSettings { appState.settings.editor.defaultStyle }
 

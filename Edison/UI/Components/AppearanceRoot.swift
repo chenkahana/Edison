@@ -42,22 +42,27 @@ struct AppearanceRoot<Content: View>: View {
         let palette = store.activePalette
         let chrome = AppearanceChrome(palette: palette, increasedContrast: increaseContrast || contrast == .increased)
         let scheme: ColorScheme? = palette.map { $0.scheme == .dark ? .dark : .light }
-        content()
+        let tinted = content()
             .environmentObject(store)
             .environment(\.appearanceChrome, chrome)
             .tint(chrome.color(.accent))
-            .transformEnvironment(\.colorScheme) { value in
-                if let scheme { value = scheme }
-            }
-            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)) { _ in
+            .preferredColorScheme(scheme)
+        let probe = AppearanceWindowBridge(scheme: palette?.scheme, onClose: cancelIfSettings)
+        return tinted
+            .background(probe.frame(width: 0, height: 0).allowsHitTesting(false))
+            .onReceive(contrastChanges) { _ in
                 increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
             }
-            .background {
-                AppearanceWindowBridge(scheme: palette?.scheme, onClose: cancelPreviewOnClose ? store.cancel : nil)
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
-            }
     }
+
+    private var contrastChanges: NotificationCenter.Publisher {
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+    }
+
+    private func cancelIfSettings() {
+        if cancelPreviewOnClose { store.cancel() }
+    }
+
 }
 
 /// The non-activating Hub and the editor use AppKit-owned windows. Keep their native controls
