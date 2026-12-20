@@ -162,7 +162,7 @@ extension EditorWindowLayoutTests {
         for scheme: AppearanceScheme in [.light, .dark] {
             for focus in [false, true] {
                 try appearanceShot(
-                    HubDesignLanguageFixture(item: item, requestFocus: focus)
+                    HubDesignLanguageFixture(item: item, isKeyboardFocused: focus)
                         .environment(\.colorScheme, scheme == .dark ? .dark : .light),
                     size: NSSize(width: 540, height: 270), scheme: scheme,
                     url: directory.appendingPathComponent("hub-language-\(scheme.rawValue)-\(focus ? "focused" : "selected").png"),
@@ -258,11 +258,12 @@ extension EditorWindowLayoutTests {
     }
 }
 
-/// Mounts the real shelf card on real Hub glass. Selection stays on; SwiftUI focus is
-/// requested independently. Public fixture text only, with no system clipboard accesses.
+/// Mounts a real shelf card on real Hub glass with both visual states, independent of
+/// whether the offscreen runner allows the window to become key. This is a rendering test;
+/// the normal Shelf/Grid callers still derive this state from SwiftUI keyboard focus.
 private struct HubDesignLanguageFixture: View {
     let item: ClipboardItem
-    let requestFocus: Bool
+    let isKeyboardFocused: Bool
     @FocusState private var focusedField: HubFocusTarget?
 
     var body: some View {
@@ -270,20 +271,13 @@ private struct HubDesignLanguageFixture: View {
             HubGlassBackground()
             HubShelfCardView(
                 item: item, focusedField: $focusedField, sideLength: 188,
-                collections: [], isSelected: true, quickPasteNumber: 1,
+                collections: [], isSelected: true, isKeyboardFocused: isKeyboardFocused, quickPasteNumber: 1,
                 isInCollection: { _ in false }, onSelect: {}, onActivate: {},
                 onPasteAsPlainText: {}, onCopy: {}, onToggleFavorite: {},
                 onToggleCollectionMembership: { _ in }, onExport: {}, onShare: {}, onDelete: {},
                 makeDragItemProvider: { NSItemProvider() }
             )
             .padding(28)
-        }
-        .task {
-            guard requestFocus else { return }
-            // Let the hosting window and the focusable card register first.
-            try? await Task.sleep(for: .milliseconds(150))
-            guard !Task.isCancelled else { return }
-            focusedField = .card(item.id)
         }
     }
 }
