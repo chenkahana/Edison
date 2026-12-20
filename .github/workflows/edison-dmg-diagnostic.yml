@@ -1,0 +1,136 @@
+name: Edison unsigned DMG packaging diagnostic
+on:
+  push:
+    branches: [diagnostic/edison-dmg-ddee9a6d]
+permissions:
+  contents: read
+jobs:
+  compare-image-generation-and-mount:
+    runs-on: xcode-27
+    timeout-minutes: 14
+    env:
+      APP_NAME: Edison - Clipboard Manager.app
+      SOURCE: ddee9a6df985207c799d750d865744f29ed137f8
+      SOURCE_TREE: 0fe7fc62998e5b81b39e1c50c9e533a39796676a
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ddee9a6df985207c799d750d865744f29ed137f8
+          persist-credentials: false
+      - name: Pin source and record macOS disk-image tool capabilities
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse HEAD^{tree})" = "$SOURCE_TREE"
+          sw_vers
+          printf 'Source %s, tree %s\n' "$SOURCE" "$SOURCE_TREE"
+          diskutil image help || true
+          diskutil image attach help || true
+          diskutil image create help || true
+      - name: Download and verify the known-good public 2.2.17 control
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/edison-dmg-diagnostic"
+          mkdir -p "$root/reference"
+          cd "$root/reference"
+          origin=https://github.com/chenkahana/Edison/releases/download/v2.2.17
+          curl --fail --silent --show-error --location --max-time 60 "$origin/Edison.dmg" -o Edison.dmg
+          curl --fail --silent --show-error --location --max-time 30 "$origin/Edison.dmg.sha256" -o Edison.dmg.sha256
+          test "$(awk 'NR==1 {print $1}' Edison.dmg.sha256)" = c98ac8d14d8d23b3a771586c24bc984c2350ab67396870653db6ab0278032132
+          shasum -a 256 -c Edison.dmg.sha256
+      - name: Build the exact Mac product without signing or exporting
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/edison-dmg-diagnostic"
+          xcode=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$xcode" ]; then export DEVELOPER_DIR="$xcode/Contents/Developer"; fi
+          xcodebuild -version
+          xcodebuild build -project Edison.xcodeproj -scheme 'Edison DMG' -configuration Release \
+            -destination 'generic/platform=macOS' -derivedDataPath "$root/build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO MARKETING_VERSION=2.3.0 -quiet
+          app="$root/build/Build/Products/Release/$APP_NAME"
+          test -f "$app/Contents/Info.plist"
+          test -d "$app/Contents/Frameworks/Sparkle.framework"
+          printf 'Unsigned captured app version: '
+          /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist"
+          mkdir -p "$root/staged"
+          cp -R "$app" "$root/staged/"
+          ln -s /Applications "$root/staged/Applications"
+      - name: Compare known-good and newly packaged HFS images on both mount paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/edison-dmg-diagnostic"
+          mkdir -p "$root/results"
+          table="$root/results/matrix.tsv"
+          printf 'image\tcreate\timageinfo\tverify\thdiutil_mount\tdiskutil_mount\n' > "$table"
+          run_capture() {
+            local label="$1"; shift
+            local rc=0
+            "$@" > "$root/results/$label.log" 2>&1 || rc=$?
+            printf '\n===== %s (exit %s) =====\n' "$label" "$rc" >&2
+            cat "$root/results/$label.log" >&2
+            printf '%s' "$rc"
+          }
+          probe_mount() {
+            local route="$1" label="$2" image="$3" desired="$4"
+            local mount="$root/mount-$label-$route"
+            local rc=0 observed='' payload='' link=''
+            mkdir -p "$mount"
+            if [ "$route" = hdiutil ]; then
+              rc=$(run_capture "$label-$route-attach" hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$image")
+            else
+              rc=$(run_capture "$label-$route-attach" diskutil image attach --mountOptions nobrowse --readOnly --mountPoint "$mount" "$image")
+            fi
+            if [ "$rc" != 0 ]; then
+              if mount | grep -F " on $mount (" >/dev/null; then hdiutil detach "$mount" >&2 || true; fi
+              printf 'attach-failed-%s' "$rc"
+              return
+            fi
+            local info="$mount/$APP_NAME/Contents/Info.plist"
+            if [ -f "$info" ]; then
+              observed=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$info" || true)
+              payload=$(shasum -a 256 "$mount/$APP_NAME/Contents/MacOS/Edison - Clipboard Manager" | awk '{print $1}' || true)
+              link=$(readlink "$mount/Applications" || true)
+            fi
+            printf 'Mounted readback: image=%s route=%s version=%s executable_sha256=%s Applications=%s\n' \
+              "$label" "$route" "$observed" "$payload" "$link" >&2
+            local unmount
+            unmount=$(run_capture "$label-$route-detach" hdiutil detach "$mount")
+            if [ "$observed" = "$desired" ] && [ -n "$payload" ] && [ "$link" = /Applications ] && [ "$unmount" = 0 ]; then
+              if [ "$desired" = 2.3.0 ]; then
+                local wanted
+                wanted=$(shasum -a 256 "$root/staged/$APP_NAME/Contents/MacOS/Edison - Clipboard Manager" | awk '{print $1}')
+                if [ "$payload" != "$wanted" ]; then printf 'mounted-payload-mismatch'; return; fi
+              fi
+              printf 'mounted-and-checked'
+            else
+              printf 'mounted-readback-failed'
+            fi
+          }
+          probe() {
+            local label="$1" image="$2" expected="$3" format="${4:-}"
+            local create='reference' info='n/a' verify='n/a' legacy='n/a' modern='n/a'
+            if [ -n "$format" ]; then
+              create=$(run_capture "$label-create" hdiutil create -volname Edison -srcfolder "$root/staged" -fs HFS+ -format "$format" -ov "$image" -quiet)
+            fi
+            if [ -s "$image" ]; then
+              stat -f '%N %z bytes' "$image"
+              shasum -a 256 "$image"
+              info=$(run_capture "$label-imageinfo" hdiutil imageinfo "$image")
+              verify=$(run_capture "$label-verify" hdiutil verify "$image")
+              legacy=$(probe_mount hdiutil "$label" "$image" "$expected")
+              modern=$(probe_mount diskutil "$label" "$image" "$expected")
+            fi
+            printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$create" "$info" "$verify" "$legacy" "$modern" >> "$table"
+          }
+          probe public-known-good "$root/reference/Edison.dmg" 2.2.17
+          probe unsigned-original-hfs-udzo "$root/Edison-hfs-udzo.dmg" 2.3.0 UDZO
+          probe unsigned-control-hfs-udro "$root/Edison-hfs-udro.dmg" 2.3.0 UDRO
+          cat "$table"
+          grep -q '^public-known-good.*mounted-and-checked' "$table"
+          grep -q '^unsigned-.*mounted-and-checked' "$table"
