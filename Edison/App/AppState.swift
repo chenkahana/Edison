@@ -375,6 +375,11 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Writes any history save still waiting in `HistoryStore` before the app quits.
+    func flushHistory() {
+        historyStore.flush()
+    }
+
     // MARK: - deinit
     //
     // Decision: remove NotificationCenter observers synchronously, not via

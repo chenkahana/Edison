@@ -6,6 +6,9 @@ private struct HistorySnapshot: Codable {
     let collections: [ItemCollection]
 }
 
+/// Saves are cheap for the caller: `save` only hands the value snapshot to `ioQueue`. Encoding and the atomic write
+/// happen there, after `saveDelay`, and a burst of saves inside that window writes once, with the latest snapshot.
+/// `flush()` (and `waitUntilIdle()`) writes any pending snapshot right away; the app calls it when it quits.
 final class HistoryStore {
     static let storageDirectory: URL = {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -15,20 +18,34 @@ final class HistoryStore {
         return folder
     }()
 
+    /// How long a save waits for more saves before writing.
+    static let defaultSaveDelay: TimeInterval = 0.25
+
     private let fileURL: URL
+    private let saveDelay: TimeInterval
+    /// Used only on `ioQueue`.
     private let encoder = JSONEncoder()
     private let decoder = JSONDecoder()
     private let ioQueue = DispatchQueue(label: "edison.history.store", qos: .utility)
 
+    // State below is read and written only on `ioQueue`.
+    private var pendingSnapshot: HistorySnapshot?
+    private var pendingGeneration = 0
+
+    /// Test seams, called on `ioQueue`: `onEncode` gets whether encoding ran on the main thread, `onWrite` follows
+    /// each write to disk.
+    var onEncode: ((_ isMainThread: Bool) -> Void)?
+    var onWrite: (() -> Void)?
+
     init(
         storageDirectory: URL? = nil,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        saveDelay: TimeInterval = HistoryStore.defaultSaveDelay
     ) {
         let directory = storageDirectory ?? Self.storageDirectory
         try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         fileURL = directory.appendingPathComponent("history.json")
-
-        encoder.outputFormatting = [.prettyPrinted]
+        self.saveDelay = saveDelay
     }
 
     func loadAsync(_ completion: @escaping ([ClipboardItem], [ItemCollection]) -> Void) {
@@ -49,24 +66,53 @@ final class HistoryStore {
         return (snapshot.items, snapshot.collections)
     }
 
+    /// Queues `items` and `collections` to be written. The arrays are copy-on-write values, so this costs the caller
+    /// no encoding and no copying.
     func save(items: [ClipboardItem], collections: [ItemCollection]) {
         let snapshot = HistorySnapshot(items: items, collections: collections)
-        guard let data = try? encoder.encode(snapshot) else {
-            Log.store.error("HistoryStore: failed to encode snapshot")
-            return
-        }
-
-        ioQueue.async { [fileURL] in
-            do {
-                try data.write(to: fileURL, options: [.atomic])
-            } catch {
-                Log.store.error("HistoryStore: save failed – \(error.localizedDescription)")
+        ioQueue.async { [self] in
+            pendingSnapshot = snapshot
+            pendingGeneration &+= 1
+            let generation = pendingGeneration
+            ioQueue.asyncAfter(deadline: .now() + saveDelay) { [self] in
+                // A later save rescheduled the write, or a flush already wrote it.
+                guard generation == pendingGeneration else { return }
+                writePending()
             }
         }
     }
 
+    /// Writes any pending snapshot now and returns once it's on disk.
+    func flush() {
+        ioQueue.sync { writePending() }
+    }
+
     func waitUntilIdle() {
-        ioQueue.sync {}
+        flush()
+    }
+
+    /// On `ioQueue` only.
+    private func writePending() {
+        guard let snapshot = pendingSnapshot else { return }
+        pendingSnapshot = nil
+        let signposter = Log.performance
+        let state = signposter.beginInterval("History Save")
+        defer { signposter.endInterval("History Save", state) }
+
+        onEncode?(Thread.isMainThread)
+        let data: Data
+        do {
+            data = try encoder.encode(snapshot)
+        } catch {
+            Log.store.error("HistoryStore: failed to encode snapshot – \(error.localizedDescription)")
+            return
+        }
+        do {
+            try data.write(to: fileURL, options: [.atomic])
+            onWrite?()
+        } catch {
+            Log.store.error("HistoryStore: save failed – \(error.localizedDescription)")
+        }
     }
 
     private func loadSync() -> HistorySnapshot {
