@@ -197,6 +197,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         false
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        // History saves are coalesced for a moment; don't lose the last change on quit.
+        appState.flushHistory()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard !flag else { return false }
         windowRouter.openHub()
