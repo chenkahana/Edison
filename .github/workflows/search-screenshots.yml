@@ -1,36 +1,58 @@
-name: Search screenshots
-
-# Renders the real Hub at three search steps for a seeded screenshot ("meet Edison") and uploads the PNGs.
+name: History save QA only
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - "Edison/Tests/SiteScreenshotSearchTests.swift"
-      - ".github/workflows/search-screenshots.yml"
-
 permissions:
   contents: read
-
-env:
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
-
 jobs:
-  render:
+  history-save-native:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 22
+    env:
+      CANDIDATE: 6270b97811389434adbdbe788141d9dea0c1d9d4
+      BASE: a9028aae524bfd4c6a30f8dd29f9ae80d1e41973
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
-
-      - name: Render the Hub at each search step
-        env:
-          EDISON_UI_ARTIFACTS: ${{ runner.temp }}/search-shots
-        run: swift test --filter SiteScreenshotSearchTests
-
+      - name: Verify source and run real persistence and timing fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$CANDIDATE"
+          test "$(git rev-parse "$CANDIDATE^")" = "$BASE"
+          test "$(git diff --name-only "$CANDIDATE" -- Edison)" = Edison/Tests/HistorySaveNativeProofTests.swift
+          mkdir -p "$RUNNER_TEMP/history-proof"
+          printf 'candidate=%s\nbase=%s\n' "$CANDIDATE" "$BASE" > "$RUNNER_TEMP/history-proof/source.txt"
+          swift --version | tee -a "$RUNNER_TEMP/history-proof/source.txt"
+          git worktree add --detach "$RUNNER_TEMP/history-base" "$BASE"
+          for tree in "$PWD" "$RUNNER_TEMP/history-base"; do
+            cp qa/history-save-benchmark.swift "$tree/Edison/Tests/HistorySaveTimingProofTests.swift"
+          done
+          swift test --filter 'HistorySave(Native|Timing)ProofTests|HistoryStoreTests' 2>&1 | tee "$RUNNER_TEMP/history-proof/candidate.log"
+          grep -F 'HISTORY_PROOF delegate_flush_pending_item_and_collection=pass' "$RUNNER_TEMP/history-proof/candidate.log"
+          grep -F 'HISTORY_TIMING count=5000' "$RUNNER_TEMP/history-proof/candidate.log"
+          (cd "$RUNNER_TEMP/history-base"; swift test --filter HistorySaveTimingProofTests) 2>&1 | tee "$RUNNER_TEMP/history-proof/baseline.log"
+          grep -F 'HISTORY_TIMING count=5000' "$RUNNER_TEMP/history-proof/baseline.log"
+      - name: Run the packaged app on the disposable Mac, copy, quit and reopen
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/history-proof"
+          xcodebuild -quiet -project Edison.xcodeproj -scheme Edison -configuration Debug \
+            -destination platform=macOS -derivedDataPath "$RUNNER_TEMP/HistoryApp" \
+            CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$out/app-build.log"
+          app="$RUNNER_TEMP/HistoryApp/Build/Products/Debug/Edison - Clipboard Manager.app"
+          test -x "$app/Contents/MacOS/Edison - Clipboard Manager"
+          codesign --force --sign - "$app"
+          swiftc qa/history-save-app-process.swift -o "$RUNNER_TEMP/history-qa-app-process"
+          python3 qa/history-save-app.py "$app" "$RUNNER_TEMP/history-qa-app-process" 2>&1 | tee "$out/app-proof.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: search-screenshots
-          path: ${{ runner.temp }}/search-shots/*.png
+          name: history-save-synthetic-proof
+          path: |
+            ${{ runner.temp }}/history-proof/*.log
+            ${{ runner.temp }}/history-proof/source.txt
           if-no-files-found: warn
