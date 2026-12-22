@@ -33,14 +33,15 @@ extension EnvironmentValues {
 /// Mounted on existing hosting roots. Changing colors never remounts or reopens a window.
 struct AppearanceRoot<Content: View>: View {
     @ObservedObject var store: AppearanceStore
-    var cancelPreviewOnClose = false
+    /// For the Settings window: it keeps the native macOS look, and closing it ends a theme preview.
+    var isSettings = false
     @ViewBuilder var content: () -> Content
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.colorSchemeContrast) private var contrast
     @State private var increaseContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
 
     var body: some View {
-        let palette = store.activePalette
+        let palette = isSettings ? nil : store.activePalette
         let chrome = AppearanceChrome(palette: palette, increasedContrast: increaseContrast || contrast == .increased)
         let scheme: ColorScheme? = palette.map { $0.scheme == .dark ? .dark : .light }
         let tinted = content()
@@ -48,7 +49,7 @@ struct AppearanceRoot<Content: View>: View {
             .environment(\.appearanceChrome, chrome)
             .tint(chrome.color(.accent))
             .environment(\.colorScheme, scheme ?? systemScheme)
-        let probe = AppearanceWindowBridge(store: store, cancelPreviewOnClose: cancelPreviewOnClose,
+        let probe = AppearanceWindowBridge(store: store, isSettings: isSettings,
                                            increasedContrast: increaseContrast)
         return tinted
             .background(probe.frame(width: 0, height: 0).allowsHitTesting(false))
@@ -67,26 +68,26 @@ struct AppearanceRoot<Content: View>: View {
 /// and titlebars in the same scheme as SwiftUI, without changing NSApp.appearance.
 private struct AppearanceWindowBridge: NSViewRepresentable {
     let store: AppearanceStore
-    let cancelPreviewOnClose: Bool
+    let isSettings: Bool
     let increasedContrast: Bool
 
     func makeNSView(context: Context) -> WindowProbe { WindowProbe() }
 
     func updateNSView(_ view: WindowProbe, context: Context) {
-        view.bind(store, cancelPreviewOnClose: cancelPreviewOnClose, increasedContrast: increasedContrast)
+        view.bind(store, isSettings: isSettings, increasedContrast: increasedContrast)
     }
 
     final class WindowProbe: NSView {
         private weak var store: AppearanceStore?
         private var observation: AnyCancellable?
-        private var cancelPreviewOnClose = false
+        private var isSettings = false
         private var increasedContrast = false
         private var oldAppearance: NSAppearance?
         private var ownsOverride = false
         private weak var attached: NSWindow?
 
-        func bind(_ store: AppearanceStore, cancelPreviewOnClose: Bool, increasedContrast: Bool) {
-            self.cancelPreviewOnClose = cancelPreviewOnClose
+        func bind(_ store: AppearanceStore, isSettings: Bool, increasedContrast: Bool) {
+            self.isSettings = isSettings
             self.increasedContrast = increasedContrast
             if self.store !== store {
                 self.store = store
@@ -117,7 +118,7 @@ private struct AppearanceWindowBridge: NSViewRepresentable {
 
         private func syncAppearance() {
             guard let window else { return }
-            if let scheme = store?.activePalette?.scheme {
+            if !isSettings, let scheme = store?.activePalette?.scheme {
                 if !ownsOverride { oldAppearance = window.appearance }
                 ownsOverride = true
                 let name: NSAppearance.Name = scheme == .dark
@@ -132,7 +133,7 @@ private struct AppearanceWindowBridge: NSViewRepresentable {
         }
 
         @objc private func closed(_ notification: Notification) {
-            if cancelPreviewOnClose { store?.cancel() }
+            if isSettings { store?.cancel() }
         }
     }
 }

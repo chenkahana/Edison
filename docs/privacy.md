@@ -56,7 +56,7 @@ GitHub sees your IP address, as for any visit. To turn automatic checks off, cho
 ## Your control
 
 - Delete any item from the Hub (⌘⌫), or clear your history in Settings; deleting an item removes its files.
-- Set how many items to keep in Settings › Storage & Privacy.
+- Set how many items to keep in Settings › Clipboard.
 - Removing Edison and its container removes everything it stored.
 
 ## Changes

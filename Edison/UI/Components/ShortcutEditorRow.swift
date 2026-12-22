@@ -7,46 +7,57 @@ struct ShortcutEditorRow: View {
     @Binding var shortcut: Shortcut?
     var validationIssues: [ShortcutValidationIssue]
     var failedRegistration: Bool
-    let restoreDefault: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: HubTheme.Space.x3) {
+        let standard = ShortcutSet.defaultShortcut(for: action)
+        let messages = (failedRegistration ? ["macOS couldn't register this. Another app may be using it."] : [])
+            + validationIssues.map(\.message)
+        HStack(spacing: HubTheme.Space.x2) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(action.title)
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                KeyRecorderView(shortcut: $shortcut, actionTitle: action.title)
-                    .frame(width: 210, height: 30)
-
-                Button("Default", action: restoreDefault)
-                    .disabled(ShortcutSet.defaultShortcut(for: action) == shortcut)
-
-                Button("Clear") {
-                    shortcut = nil
+                ForEach(messages, id: \.self) { message in
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .symbolRenderingMode(.multicolor)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
-                .disabled(shortcut == nil)
             }
-
-            if failedRegistration || !validationIssues.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    if failedRegistration {
-                        Text("macOS couldn't register this shortcut. It may conflict with another app.")
-                    }
-                    ForEach(validationIssues.map(\.message), id: \.self) { issue in
-                        Text(issue)
-                    }
-                }
-                .font(.footnote)
-                .foregroundStyle(.orange)
+            Spacer()
+            if let standard, standard != shortcut {
+                RowButton(symbol: "arrow.uturn.backward", label: "Restore default for \(action.title)") { shortcut = standard }
             }
+            if shortcut != nil {
+                RowButton(symbol: "xmark", label: "Clear \(action.title)") { shortcut = nil }
+            }
+            KeyRecorderView(shortcut: $shortcut, actionTitle: action.title, hasIssue: !messages.isEmpty)
+                .frame(width: 132, height: 26)
         }
+    }
+}
+
+private struct RowButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
 private struct KeyRecorderView: NSViewRepresentable {
     @Binding var shortcut: Shortcut?
     let actionTitle: String
+    let hasIssue: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(shortcut: $shortcut) }
 
@@ -62,6 +73,8 @@ private struct KeyRecorderView: NSViewRepresentable {
 
     func updateNSView(_ field: KeyRecorderField, context: Context) {
         field.displayShortcut = shortcut
+        field.hasIssue = hasIssue
+        field.setAccessibilityValue(shortcut.map(field.shortcutDescription) ?? "Not set")
         field.needsDisplay = true
     }
 
@@ -82,28 +95,34 @@ private struct KeyRecorderView: NSViewRepresentable {
 final class KeyRecorderField: NSView {
     fileprivate weak var coordinator: KeyRecorderView.Coordinator?
     var displayShortcut: Shortcut?
+    var hasIssue = false
     private(set) var isRecording = false
     private var monitor: Any?
 
     // Automatic or restored window focus must not arm the recorder (#127).
     private var explicitlyActivating = false
-    override var acceptsFirstResponder: Bool { explicitlyActivating }
+    // With Full Keyboard Access, Tab reaches it like any button, and Space or Return starts recording.
+    override var acceptsFirstResponder: Bool { explicitlyActivating || NSApp.isFullKeyboardAccessEnabled }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+    }
+
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49 || event.keyCode == 36 { _ = activateRecorder() } else { super.keyDown(with: event) }
+    }
 
     deinit {
         removeMonitor()
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let bg: NSColor = isRecording
-            ? NSColor.selectedControlColor.withAlphaComponent(0.18)
-            : NSColor.controlBackgroundColor.withAlphaComponent(0.60)
-        bg.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
-
-        NSColor.separatorColor.setStroke()
-        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7)
-        border.lineWidth = 1
-        border.stroke()
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        (isRecording ? NSColor.controlAccentColor.withAlphaComponent(0.14) : .quaternarySystemFill).setFill()
+        shape.fill()
+        (isRecording ? NSColor.controlAccentColor : hasIssue ? .systemOrange : .separatorColor).setStroke()
+        shape.lineWidth = isRecording || hasIssue ? 1.5 : 1
+        shape.stroke()
 
         let label: String
         if isRecording {
@@ -111,14 +130,14 @@ final class KeyRecorderField: NSView {
         } else if let displayShortcut {
             label = shortcutDescription(displayShortcut)
         } else {
-            label = "Not Set"
+            label = "Record Shortcut"
         }
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.baseWritingDirection = .leftToRight
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: isRecording ? NSColor.secondaryLabelColor : NSColor.labelColor,
+            .foregroundColor: isRecording || displayShortcut == nil ? NSColor.secondaryLabelColor : NSColor.labelColor,
             .paragraphStyle: paragraph
         ]
         let str = NSAttributedString(string: label, attributes: attrs)
@@ -135,7 +154,7 @@ final class KeyRecorderField: NSView {
     }
 
     override func becomeFirstResponder() -> Bool {
-        explicitlyActivating && super.becomeFirstResponder()
+        acceptsFirstResponder && super.becomeFirstResponder()
     }
 
     private func activateRecorder() -> Bool {
@@ -188,7 +207,7 @@ final class KeyRecorderField: NSView {
         monitor = nil
     }
 
-    private func shortcutDescription(_ shortcut: Shortcut) -> String {
+    fileprivate func shortcutDescription(_ shortcut: Shortcut) -> String {
         var parts: [String] = []
         if shortcut.modifiers & UInt32(controlKey) != 0 { parts.append("\u{2303}") }
         if shortcut.modifiers & UInt32(optionKey) != 0 { parts.append("\u{2325}") }
