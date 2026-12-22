@@ -1,54 +1,45 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
-private enum SettingsPane: String, CaseIterable, Identifiable {
+enum SettingsPane: String, CaseIterable, Hashable, Identifiable {
     case general
-    case appearance
+    case clipboard
+    case screenshots
     case shortcuts
-    case capture
-    case editor
-    case privacy
+    case appearance
     case intelligence
-    case permissions
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .general: return "General"
-        case .appearance: return "Appearance"
-        case .shortcuts: return "Keyboard Shortcuts"
-        case .capture: return "Capture"
-        case .editor: return "Editor"
-        case .privacy: return "Storage & Privacy"
-        case .intelligence: return "Intelligence"
-        case .permissions: return "Permissions & Support"
+        case .general: "General"
+        case .clipboard: "Clipboard"
+        case .screenshots: "Screenshots"
+        case .shortcuts: "Shortcuts"
+        case .appearance: "Appearance"
+        case .intelligence: "Intelligence"
         }
     }
 
     var icon: String {
         switch self {
-        case .general: return "gear"
-        case .appearance: return "circle.lefthalf.filled"
-        case .shortcuts: return "keyboard"
-        case .capture: return "camera.viewfinder"
-        case .editor: return "slider.horizontal.3"
-        case .privacy: return "externaldrive"
-        case .intelligence: return "sparkles"
-        case .permissions: return "hand.raised"
+        case .general: "gear"
+        case .clipboard: "clipboard"
+        case .screenshots: "camera.viewfinder"
+        case .shortcuts: "keyboard"
+        case .appearance: "circle.lefthalf.filled"
+        case .intelligence: "sparkles"
         }
     }
 
-    var keywords: [String] {
-        switch self {
-        case .general: return ["launch", "login", "startup"]
-        case .appearance: return ["color", "theme", "accent", "dark", "light", "contrast"]
-        case .shortcuts: return ["keyboard", "hotkey", "shortcut"]
-        case .capture: return ["screenshot", "save folder", "filename"]
-        case .editor: return ["annotation", "blur", "style", "window size"]
-        case .privacy: return ["history", "storage", "clear", "local"]
-        case .intelligence: return ["apple intelligence", "ai", "labels", "topics", "tags", "on-device"]
-        case .permissions: return ["screen recording", "accessibility", "diagnostics", "support"]
+    static func restored(from value: String) -> Self {
+        switch value {
+        case "capture", "editor": .screenshots
+        case "privacy": .clipboard
+        case "permissions": .general
+        default: Self(rawValue: value) ?? .general
         }
     }
 }
@@ -56,35 +47,23 @@ private enum SettingsPane: String, CaseIterable, Identifiable {
 struct SettingsView: View {
     @EnvironmentObject private var appState: AppState
     @EnvironmentObject private var appearance: AppearanceStore
-    @Environment(\.appearanceChrome) private var chrome
 
-    @State private var selectedPane: SettingsPane?
     @AppStorage("edison.settings.lastPane") private var lastPaneRaw = SettingsPane.general.rawValue
-    @State private var searchQuery = ""
     @State private var editableSettings = AppSettings.default
     @State private var editableShortcuts = ShortcutSet.default
-    @State private var isBootstrapping = true
     @State private var storageUsageDescription = "Calculating…"
     @State private var isConfirmingClearHistory = false
     @State private var isConfirmingRestoreAllDefaults = false
     @State private var isConfirmingPrivacyChange = false
+    @State private var isConfirmingShortcutReset = false
     @State private var pendingHistoryLimit = AppSettings.default.privacy.historyLimit
     @State private var pendingRetentionDays: Int?
     @State private var pendingRemovedCount = 0
+    @State private var accessibilityGranted = false
+    @State private var screenRecordingGranted = false
 
-    private var filteredPanes: [SettingsPane] {
-        let normalized = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !normalized.isEmpty else { return SettingsPane.allCases }
-        return SettingsPane.allCases.filter { pane in
-            pane.title.lowercased().contains(normalized) || pane.keywords.contains(where: { $0.contains(normalized) })
-        }
-    }
-
-    /// The pane the detail shows: the selection when it survives the search filter, otherwise the first
-    /// match, so searching never leaves the detail on a pane the sidebar no longer lists.
-    private var effectiveSelectedPane: SettingsPane {
-        if let selectedPane, filteredPanes.contains(selectedPane) { return selectedPane }
-        return filteredPanes.first ?? .general
+    private var selection: Binding<SettingsPane> {
+        Binding(get: { SettingsPane.restored(from: lastPaneRaw) }, set: { lastPaneRaw = $0.rawValue })
     }
 
     private var shortcutIssues: [ShortcutAction: [ShortcutValidationIssue]] {
@@ -92,183 +71,149 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            VStack(spacing: HubTheme.Space.x3) {
-                TextField("Search Settings", text: $searchQuery)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit {
-                        // Return jumps to the top match, as Spotlight does.
-                        if let first = filteredPanes.first {
-                            selectedPane = first
-                        }
-                    }
-
-                List(filteredPanes, selection: $selectedPane) { pane in
-                    sidebarLabel(for: pane)
-                        .tag(Optional(pane))
-                }
-                .listStyle(.sidebar)
-                .scrollContentBackground(chrome.palette == nil ? .automatic : .hidden)
-
-                HStack {
-                    Button("Restore All Defaults…") {
-                        isConfirmingRestoreAllDefaults = true
-                    }
-                    Spacer()
-                }
+        // A TabView inside SwiftUI's Settings scene gets native Mac settings navigation.
+        TabView(selection: selection) {
+            ForEach(SettingsPane.allCases) { pane in
+                detailView(for: pane)
+                    .tag(pane)
+                    .tabItem { Label(pane.title, systemImage: pane.icon) }
             }
-            .alert("Restore All Defaults?", isPresented: $isConfirmingRestoreAllDefaults) {
-                Button("Restore All Defaults", role: .destructive) {
-                    editableSettings = .default
-                    editableShortcuts = .default
-                    appState.restoreDefaultSettings()
-                    appearance.restoreSystem()
-                    appState.save(shortcuts: .default)
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(restoreAllDefaultsScope)
-            }
-            .padding(HubTheme.Space.x4)
-            .frame(minWidth: 240)
-            .background(chrome.color(.main) ?? Color.clear)
-        } detail: {
-            ScrollView {
-                detailView(for: effectiveSelectedPane)
-                    .padding(HubTheme.Space.x5)
-                    .frame(maxWidth: .infinity, alignment: .topLeading)
-            }
-            // Settings is a tool, not a showcase: opaque for readability (hig-extras).
-            // Glass stays in the Hub and editor, where it is Edison's brand.
-            .background(chrome.color(.background, or: Color(nsColor: .windowBackgroundColor)))
         }
-        .frame(width: 960, height: 720)
+        .frame(minWidth: 640, idealWidth: 660, minHeight: 420, idealHeight: 480)
         .onAppear {
-            if selectedPane == nil {
-                selectedPane = SettingsPane(rawValue: lastPaneRaw) ?? .general
-            }
             editableSettings = appState.settings
             editableShortcuts = appState.shortcutStore.current
-            appState.refreshPermissionStatuses()
-            refreshStorageUsage()
-            isBootstrapping = false
-        }
-        .onChange(of: selectedPane) { _, newValue in
-            guard let newValue else { return }
-            lastPaneRaw = newValue.rawValue
-        }
-        .onChange(of: searchQuery) { _, _ in
-            // Keep the sidebar selection on a pane the filter still shows, and re-select the top
-            // match when results return after the selection was cleared by an empty filter.
-            if let selectedPane, filteredPanes.contains(selectedPane) { return }
-            self.selectedPane = filteredPanes.first
-        }
-        .onChange(of: editableSettings) { _, newValue in
-            guard !isBootstrapping else { return }
-            appState.save(settings: newValue)
+            refreshPermissions()
             refreshStorageUsage()
         }
-        .onChange(of: editableShortcuts) { _, newValue in
-            guard !isBootstrapping else { return }
-            if shortcutIssues.isEmpty {
-                appState.save(shortcuts: newValue)
-            }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshPermissions()
         }
-    }
-
-    @ViewBuilder
-    private func sidebarLabel(for pane: SettingsPane) -> some View {
-        if let text = chrome.color(.text), let icon = chrome.color(.muted) {
-            let selected = effectiveSelectedPane == pane
-            Label {
-                Text(pane.title).fontWeight(selected ? .semibold : .regular).foregroundStyle(text)
-            } icon: {
-                Image(systemName: pane.icon).foregroundStyle(selected ? chrome.color(.accent, or: icon) : icon)
+        .onChange(of: editableSettings) { _, settings in
+            guard settings != appState.settings else { return }
+            appState.save(settings: settings)
+            refreshStorageUsage()
+        }
+        .onChange(of: editableShortcuts) { _, shortcuts in
+            guard shortcuts != appState.shortcutStore.current, shortcutIssues.isEmpty else { return }
+            appState.save(shortcuts: shortcuts)
+        }
+        .alert("Restore All Defaults?", isPresented: $isConfirmingRestoreAllDefaults) {
+            Button("Restore All Defaults", role: .destructive) {
+                editableSettings = .default
+                editableShortcuts = .default
+                appearance.restoreSystem()
             }
-        } else {
-            Label(pane.title, systemImage: pane.icon)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(restoreAllDefaultsScope)
         }
     }
 
     private var restoreAllDefaultsScope: String {
         let scope = "Every setting and keyboard shortcut goes back to its default. Edison returns to System appearance and keeps your saved themes."
         let limit = AppSettings.default.privacy.historyLimit
-        let excess = appState.historyItems.count - limit
+        let excess = appState.itemsAtRisk(historyLimit: limit, retentionDays: AppSettings.default.privacy.retentionDays)
         guard excess > 0 else { return scope }
         return scope + " The history limit goes back to \(limit), so your \(excess) oldest \(excess == 1 ? "item is" : "items are") deleted."
     }
 
     @ViewBuilder
     private func detailView(for pane: SettingsPane) -> some View {
-        VStack(alignment: .leading, spacing: HubTheme.Space.x4) {
-            HStack {
-                Label(pane.title, systemImage: pane.icon)
-                    .font(.title3.weight(.semibold))
-                Spacer()
-                Button("Restore Defaults") {
-                    restoreDefaults(for: pane)
+        switch pane {
+        case .general:
+            generalPane
+        case .clipboard:
+            privacyPane
+        case .screenshots:
+            capturePane
+        case .shortcuts:
+            shortcutsPane
+        case .appearance:
+            ScrollView {
+                VStack(alignment: .leading, spacing: HubTheme.Space.x4) {
+                    AppearanceSettingsPane()
+                    Button("Restore System Appearance") { appearance.restoreSystem() }
                 }
+                .padding(HubTheme.Space.x5)
             }
-
-            switch pane {
-            case .general:
-                generalPane
-            case .appearance:
-                AppearanceSettingsPane()
-            case .shortcuts:
-                shortcutsPane
-            case .capture:
-                capturePane
-            case .editor:
-                editorPane
-            case .privacy:
-                privacyPane
-            case .intelligence:
-                IntelligenceSettingsPane(
-                    intelligence: appState.intelligence,
-                    isEnabled: Binding(
-                        get: { editableSettings.intelligence.isEnabled },
-                        set: { editableSettings.intelligence.isEnabled = $0 }
-                    )
-                )
-            case .permissions:
-                permissionsPane
-            }
+        case .intelligence:
+            IntelligenceSettingsPane(
+                intelligence: appState.intelligence,
+                isEnabled: Binding(
+                    get: { editableSettings.intelligence.isEnabled },
+                    set: { editableSettings.intelligence.isEnabled = $0 }
+                ),
+                reset: { editableSettings.intelligence = AppSettings.default.intelligence }
+            )
         }
     }
 
     private var generalPane: some View {
         Form {
-            Toggle("Launch at Login", isOn: Binding(
-                get: { editableSettings.general.launchAtLogin },
-                set: { editableSettings.general.launchAtLogin = $0 }
-            ))
+            Section("Startup") {
+                Toggle("Launch at Login", isOn: Binding(
+                    get: { editableSettings.general.launchAtLogin },
+                    set: { editableSettings.general.launchAtLogin = $0 }
+                ))
+                LabeledContent("Login Item Status", value: appState.launchAtLoginStatusDescription)
+                if let error = appState.launchAtLoginErrorMessage {
+                    Text(error).foregroundStyle(.secondary)
+                }
+                if appState.launchAtLoginErrorMessage != nil || SMAppService.mainApp.status == .requiresApproval {
+                    Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                }
+            }
 
-            LabeledContent("Launch at Login Status", value: appState.launchAtLoginStatusDescription)
+            Section("Permissions") {
+                statusCard(
+                    title: "Screen Recording",
+                    isGranted: screenRecordingGranted,
+                    description: needsScreenRecordingRelaunch
+                        ? "Granted. Reopen Edison before capturing screenshots."
+                        : "Required for screenshot capture.",
+                    buttonTitle: needsScreenRecordingRelaunch ? "Quit & Reopen Edison" : "Open System Settings…"
+                ) {
+                    if needsScreenRecordingRelaunch {
+                        appState.quitAndReopen()
+                    } else {
+                        appState.requestScreenRecordingAccess()
+                    }
+                }
+                statusCard(title: "Accessibility", isGranted: accessibilityGranted,
+                           description: "Needed to paste directly into another app.") {
+                    appState.requestAccessibilityAccess()
+                }
+                Button("Refresh Permissions", action: refreshPermissions)
+            }
 
-            if let error = appState.launchAtLoginErrorMessage {
-                Text(error)
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
+            Section("Support") {
+                Button("Export Diagnostics…") { appState.exportDiagnostics() }
+                DisclosureGroup("Technical Details") {
+                    LabeledContent("Last Capture Failure", value: appState.lastCaptureFailureReason ?? "None")
+                    LabeledContent("Bundle Identifier", value: Bundle.main.bundleIdentifier ?? "Unavailable")
+                }
+                Button("Restore Startup Defaults") { editableSettings.general = AppSettings.default.general }
+                Button("Restore All Defaults…") { isConfirmingRestoreAllDefaults = true }
             }
         }
         .formStyle(.grouped)
     }
 
+    private func refreshPermissions() {
+        appState.refreshPermissionStatuses()
+        screenRecordingGranted = appState.screenRecordingAccessGranted
+        accessibilityGranted = AXIsProcessTrusted()
+    }
+
     private var shortcutsPane: some View {
         Form {
-            Section("Shortcut Bindings") {
-                ForEach(ShortcutAction.allCases) { action in
-                    ShortcutEditorRow(
-                        action: action,
-                        shortcut: shortcutBinding(for: action),
-                        validationIssues: shortcutIssues[action] ?? [],
-                        failedRegistration: appState.failedShortcutActions.contains(action),
-                        restoreDefault: {
-                            editableShortcuts[action] = ShortcutSet.defaultShortcut(for: action)
-                        }
-                    )
-                }
+            shortcutSection("Clipboard", actions: [.openHub, .pasteAsPlainText, .toggleHistoryPause])
+            shortcutSection("Screenshots", actions: [.captureScreenshot, .captureWindow, .captureFullScreen,
+                                                       .capturePreviousArea, .editLastScreenshot])
+            shortcutSection("App", actions: [.openSettings])
+            Section {
+                Button("Restore Shortcut Defaults…") { isConfirmingShortcutReset = true }
             }
 
             if !shortcutIssues.isEmpty {
@@ -280,81 +225,84 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .alert("Restore Shortcut Defaults?", isPresented: $isConfirmingShortcutReset) {
+            Button("Restore Shortcut Defaults", role: .destructive) { editableShortcuts = .default }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Only keyboard shortcuts are reset. Your other settings stay as they are.")
+        }
+    }
+
+    private func shortcutSection(_ title: String, actions: [ShortcutAction]) -> some View {
+        Section(title) {
+            ForEach(actions) { action in
+                ShortcutEditorRow(
+                    action: action,
+                    shortcut: shortcutBinding(for: action),
+                    validationIssues: shortcutIssues[action] ?? [],
+                    failedRegistration: appState.failedShortcutActions.contains(action),
+                    restoreDefault: { editableShortcuts[action] = ShortcutSet.defaultShortcut(for: action) }
+                )
+            }
+        }
     }
 
     private var capturePane: some View {
         Form {
-            Toggle(isOn: Binding(
-                get: { editableSettings.capture.openEditorAfterCapture },
-                set: { editableSettings.capture.openEditorAfterCapture = $0 }
-            )) {
-                Text("Go Straight to the Editor")
-                Text("Off: a thumbnail appears in the corner for 5 seconds. Click it to annotate, drag it into any app, or swipe it away.")
-            }
-            Toggle("Remember Last Area", isOn: Binding(
-                get: { editableSettings.capture.rememberLastArea },
-                set: { editableSettings.capture.rememberLastArea = $0 }
-            ))
-            Toggle("Show Magnifier and Dimensions", isOn: Binding(
-                get: { editableSettings.capture.showMagnifierAndDimensions },
-                set: { editableSettings.capture.showMagnifierAndDimensions = $0 }
-            ))
-
-            Picker("After Capture", selection: Binding(
-                get: { editableSettings.capture.defaultResult == .copyAndOpenEditor ? .copyAndOpenEditor : .keepInHistory },
-                set: { editableSettings.capture.defaultResult = $0 }
-            )) {
-                ForEach([CaptureDefaultResult.copyAndOpenEditor, .keepInHistory]) { option in
-                    Text(option.title).tag(option)
+            Section("After Capture") {
+                Toggle(isOn: $editableSettings.capture.openEditorAfterCapture) {
+                    Text("Open the Editor")
+                    Text("When off, show a thumbnail and save the capture to history.")
                 }
+                Toggle(isOn: Binding(
+                    get: { editableSettings.capture.defaultResult == .copyAndOpenEditor },
+                    set: { editableSettings.capture.defaultResult = $0 ? .copyAndOpenEditor : .keepInHistory }
+                )) {
+                    Text("Copy to Clipboard")
+                    Text("When the editor opens, copying also saves the capture to history.")
+                }
+                Toggle("Remember Last Area", isOn: $editableSettings.capture.rememberLastArea)
+                Toggle("Show Magnifier and Dimensions", isOn: $editableSettings.capture.showMagnifierAndDimensions)
             }
-
-            LabeledContent("Default Save Folder") {
-                HStack {
-                    Text(editableSettings.capture.defaultSaveFolderPath ?? "Ask Every Time")
-                        .foregroundStyle(.secondary)
-                    Button("Choose…", action: chooseDefaultSaveFolder)
-                    if editableSettings.capture.defaultSaveFolderPath != nil {
-                        Button("Clear") {
-                            editableSettings.capture.defaultSaveFolderPath = nil
+            Section("Files") {
+                LabeledContent("Default Save Folder") {
+                    VStack(alignment: .trailing, spacing: HubTheme.Space.x2) {
+                        Text(editableSettings.capture.defaultSaveFolderPath ?? "Ask Every Time")
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                            .help(editableSettings.capture.defaultSaveFolderPath ?? "Ask Every Time")
+                        HStack {
+                            Button("Choose…", action: chooseDefaultSaveFolder)
+                            if editableSettings.capture.defaultSaveFolderPath != nil {
+                                Button("Clear") { editableSettings.capture.defaultSaveFolderPath = nil }
+                            }
                         }
                     }
                 }
+                TextField("Filename Template", text: $editableSettings.capture.filenameTemplate)
+                Text("Use `{date}` and `{time}` in the filename template.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                LabeledContent("Example", value: editableSettings.defaultFileName())
             }
-
-            TextField("Filename Template", text: Binding(
-                get: { editableSettings.capture.filenameTemplate },
-                set: { editableSettings.capture.filenameTemplate = $0 }
-            ))
-            .textFieldStyle(.roundedBorder)
-
-            Text("Use `{date}` and `{time}` in the filename template.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-        }
-        .formStyle(.grouped)
-    }
-
-    private var editorPane: some View {
-        Form {
-            Toggle("Close After Copy or Save", isOn: Binding(
-                get: { editableSettings.editor.closeAfterCopySave },
-                set: { editableSettings.editor.closeAfterCopySave = $0 }
-            ))
-            Toggle("Remember Window Size", isOn: Binding(
-                get: { editableSettings.editor.rememberWindowSize },
-                set: { editableSettings.editor.rememberWindowSize = $0 }
-            ))
-
-            Section("Default Annotation Style") {
-                editorStyleStepper("Stroke Width", value: editableSettings.editor.defaultStyle.lineWidth, range: 1...24) {
-                    editableSettings.editor.defaultStyle.lineWidth = $0
+            Section("Editor") {
+                Toggle("Close After Copy or Save", isOn: $editableSettings.editor.closeAfterCopySave)
+                Toggle("Remember Window Size", isOn: $editableSettings.editor.rememberWindowSize)
+                DisclosureGroup("Default Annotation Style") {
+                    editorStyleStepper("Stroke Width", value: editableSettings.editor.defaultStyle.lineWidth, range: 1...24) {
+                        editableSettings.editor.defaultStyle.lineWidth = $0
+                    }
+                    editorStyleStepper("Font Size", value: editableSettings.editor.defaultStyle.fontSize, range: 14...96) {
+                        editableSettings.editor.defaultStyle.fontSize = $0
+                    }
+                    editorStyleStepper("Pixelation Size", value: editableSettings.editor.defaultStyle.blurRadius, range: 4...40) {
+                        editableSettings.editor.defaultStyle.blurRadius = $0
+                    }
                 }
-                editorStyleStepper("Font Size", value: editableSettings.editor.defaultStyle.fontSize, range: 14...96) {
-                    editableSettings.editor.defaultStyle.fontSize = $0
-                }
-                editorStyleStepper("Pixelation Size", value: editableSettings.editor.defaultStyle.blurRadius, range: 4...40) {
-                    editableSettings.editor.defaultStyle.blurRadius = $0
+                Button("Restore Screenshot Defaults") {
+                    editableSettings.capture = AppSettings.default.capture
+                    editableSettings.editor = AppSettings.default.editor
                 }
             }
         }
@@ -366,55 +314,53 @@ struct SettingsView: View {
 
     private var privacyPane: some View {
         Form {
-            Picker("History Limit", selection: historyLimitBinding) {
-                ForEach(Self.historyLimitOptions, id: \.self) { value in
-                    Text("\(value) Items").tag(value)
+            Section("History Retention") {
+                Picker("History Limit", selection: historyLimitBinding) {
+                    ForEach(Self.historyLimitOptions, id: \.self) { value in
+                        Text("\(value) Items").tag(value)
+                    }
+                }
+                Picker("Keep History", selection: retentionDaysBinding) {
+                    Text("Forever").tag(Int?.none)
+                    ForEach(Self.retentionDayOptions, id: \.self) { days in
+                        Text("\(days) Days").tag(Int?.some(days))
+                    }
+                }
+                Text("Favorites don't expire. The item limit still applies.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("Restore Retention Defaults") {
+                    let defaults = AppSettings.default.privacy
+                    applyPrivacyChange(historyLimit: defaults.historyLimit, retentionDays: defaults.retentionDays)
                 }
             }
-
-            Picker("Keep History", selection: retentionDaysBinding) {
-                Text("Forever").tag(Int?.none)
-                ForEach(Self.retentionDayOptions, id: \.self) { days in
-                    Text("\(days) Days").tag(Int?.some(days))
-                }
+            Section("Local Storage") {
+                LabeledContent("Storage Usage", value: storageUsageDescription)
+                Button("Show in Finder") { appState.revealStorageFolder() }
+                Text("Clipboard history and screenshots stay on this Mac.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
-            Text("Favorites are kept regardless of age.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-
-            LabeledContent("Storage Usage", value: storageUsageDescription)
-
-            HStack {
-                Button("Reveal Storage Folder") {
-                    appState.revealStorageFolder()
-                }
-                Button("Clear History…", role: .destructive) {
-                    isConfirmingClearHistory = true
-                }
+            Section("Delete History") {
+                Button("Clear History…", role: .destructive) { isConfirmingClearHistory = true }
+                    .alert("Clear History?", isPresented: $isConfirmingClearHistory) {
+                        Button("Clear History", role: .destructive) {
+                            appState.clearHistory()
+                            refreshStorageUsage()
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    } message: { Text(clearHistoryScope) }
             }
-            .alert("Clear History?", isPresented: $isConfirmingClearHistory) {
-                Button("Clear History", role: .destructive) {
-                    appState.clearHistory()
-                    refreshStorageUsage()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(clearHistoryScope)
-            }
-
-            Text("Edison stores clipboard history and screenshots locally on this Mac. No cloud sync or upload service is enabled in this release.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
-        .alert("Lower History Retention?", isPresented: $isConfirmingPrivacyChange) {
+        .alert("Change History Retention?", isPresented: $isConfirmingPrivacyChange) {
             Button("Delete \(pendingRemovedCount) \(pendingRemovedCount == 1 ? "Item" : "Items")", role: .destructive) {
                 editableSettings.privacy.historyLimit = pendingHistoryLimit
                 editableSettings.privacy.retentionDays = pendingRetentionDays
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This deletes your \(pendingRemovedCount) oldest \(pendingRemovedCount == 1 ? "item" : "items") (favorites are kept). You can't undo this.")
+            Text("This change removes \(pendingRemovedCount) \(pendingRemovedCount == 1 ? "item" : "items") from history. You can't undo this.")
         }
     }
 
@@ -459,74 +405,7 @@ struct SettingsView: View {
     /// macOS only applies a Screen Recording grant made after launch once Edison relaunches, so once
     /// this session has seen it denied, a later grant still needs Quit & Reopen, not a re-prompt.
     private var needsScreenRecordingRelaunch: Bool {
-        appState.needsRelaunchForScreenRecording && appState.screenRecordingAccessGranted
-    }
-
-    private var permissionsPane: some View {
-        Form {
-            statusCard(
-                title: "Screen Recording",
-                isGranted: appState.screenRecordingAccessGranted,
-                description: needsScreenRecordingRelaunch
-                    ? "Granted, but Edison needs to relaunch before it can capture screenshots."
-                    : "Required for screenshot capture.",
-                buttonTitle: needsScreenRecordingRelaunch ? "Quit & Reopen Edison" : "Open System Settings…"
-            ) {
-                if needsScreenRecordingRelaunch {
-                    appState.quitAndReopen()
-                } else {
-                    appState.requestScreenRecordingAccess()
-                }
-            }
-
-            statusCard(
-                title: "Accessibility",
-                isGranted: AXIsProcessTrusted(),
-                description: "Needed only for direct paste-back into other apps."
-            ) {
-                appState.requestAccessibilityAccess()
-            }
-
-            LabeledContent("Last Capture Failure", value: appState.lastCaptureFailureReason ?? "None")
-            LabeledContent("Bundle Identifier", value: Bundle.main.bundleIdentifier ?? "Unavailable")
-
-            HStack {
-                Button("Refresh Status") {
-                    appState.refreshPermissionStatuses()
-                }
-                Button("Export Diagnostics…") {
-                    appState.exportDiagnostics()
-                }
-            }
-        }
-        .formStyle(.grouped)
-    }
-
-    private func restoreDefaults(for pane: SettingsPane) {
-        switch pane {
-        case .general:
-            editableSettings.general = AppSettings.default.general
-        case .appearance:
-            appearance.restoreSystem()
-        case .shortcuts:
-            editableShortcuts = .default
-            appState.save(shortcuts: .default)
-        case .capture:
-            editableSettings.capture = AppSettings.default.capture
-        case .editor:
-            editableSettings.editor = AppSettings.default.editor
-        case .privacy:
-            // Routed through the same confirm gate as the pickers: going back to the default limit
-            // and retention can delete just as much history as picking them directly.
-            applyPrivacyChange(
-                historyLimit: AppSettings.default.privacy.historyLimit,
-                retentionDays: AppSettings.default.privacy.retentionDays
-            )
-        case .intelligence:
-            editableSettings.intelligence = AppSettings.default.intelligence
-        case .permissions:
-            appState.refreshPermissionStatuses()
-        }
+        appState.needsRelaunchForScreenRecording && screenRecordingGranted
     }
 
     private func shortcutBinding(for action: ShortcutAction) -> Binding<Shortcut?> {
@@ -583,8 +462,7 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
             Button(buttonTitle, action: action)
         }
-        .padding(HubTheme.Space.x4)
-        .background(HubTheme.cardFillMuted, in: RoundedRectangle(cornerRadius: HubTheme.Radius.card, style: .continuous))
+        .padding(.vertical, HubTheme.Space.x2)
     }
 
     /// Walks the whole storage folder, so it runs off the main thread; only the result assignment
@@ -636,6 +514,7 @@ private extension Bundle {
 struct IntelligenceSettingsPane: View {
     @ObservedObject var intelligence: IntelligenceCoordinator
     @Binding var isEnabled: Bool
+    let reset: () -> Void
 
     var body: some View {
         Form {
@@ -673,6 +552,8 @@ struct IntelligenceSettingsPane: View {
             }
             .disabled(!isEnabled || intelligence.isWorking || intelligence.processedCount >= intelligence.eligibleCount)
             .help("Works through older items now instead of a few at a time in the background.")
+
+            Button("Restore Intelligence Defaults", action: reset)
 
             Text("It all happens on this Mac. Nothing you copy is sent anywhere.")
                 .font(.footnote)

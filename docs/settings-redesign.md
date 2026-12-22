@@ -48,3 +48,10 @@ Apply ordinary preferences immediately. Keep explicit confirmation for destructi
 ## Boundaries
 
 Settings presentation only. Preserve the clipboard, capture and processing engines, storage formats and user data. No new dependencies, backend, unrelated refactoring or additional product features.
+
+## Implementation notes
+
+- The six native panes replace category search as proposed. Each old category maps to its nearest pane. Search in the Hub is unchanged.
+- Open the Editor and Copy to Clipboard remain independent. With the editor off, the capture goes to history and shows a thumbnail, with or without a clipboard copy. With the editor on, selecting Copy saves and copies it before opening; otherwise it opens without saving or copying. The capture engine is unchanged.
+- Lowering either history limit keeps the existing delete-count check. Favorites are protected from expiry by age, but still count toward the item limit. The global reset shows the count before proceeding.
+- The unsigned Editor screenshots job renders the Settings views in an AppKit window on macOS. The captures are layout evidence, not evidence of testing permissions, VoiceOver, or the native Settings scene interactively on every supported macOS version.

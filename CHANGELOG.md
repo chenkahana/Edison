@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.4.0 — unreleased
+
+Settings now has six compact panes for startup and permissions, clipboard history, screenshots, shortcuts, themes, and on-device processing. Saved preferences still work, and the window remembers the last pane.
+
 ## 2.3.0 — 2026-12-20
 
 Settings → Appearance now has six themes, including Darcula (IntelliJ). Preview any theme before applying it, or make your own. Custom themes stay on this Mac. Themes don't change your screenshots, annotations, or exports.

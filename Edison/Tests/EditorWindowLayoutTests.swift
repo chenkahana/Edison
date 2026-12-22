@@ -90,6 +90,46 @@ struct EditorWindowLayoutTests {
 }
 
 extension EditorWindowLayoutTests {
+    @Test("Restore the six native Settings panes and map legacy selections")
+    func restoreSettingsPanes() {
+        #expect(SettingsPane.allCases.map(\.rawValue) == ["general", "clipboard", "screenshots", "shortcuts", "appearance", "intelligence"])
+        for pane in SettingsPane.allCases {
+            #expect(SettingsPane.restored(from: pane.rawValue) == pane)
+        }
+        #expect(SettingsPane.restored(from: "capture") == .screenshots)
+        #expect(SettingsPane.restored(from: "editor") == .screenshots)
+        #expect(SettingsPane.restored(from: "privacy") == .clipboard)
+        #expect(SettingsPane.restored(from: "permissions") == .general)
+        #expect(SettingsPane.restored(from: "missing") == .general)
+    }
+
+    @Test("Render each real Settings pane in light and dark without rewriting preferences")
+    func renderSettingsPanes() throws {
+        guard ProcessInfo.processInfo.environment["EDISON_UI_ARTIFACTS"] != nil else { return }
+        let appState = AppState(enableRuntimeServices: false)
+        let originalSettings = appState.settings
+        let originalShortcuts = appState.shortcutStore.current
+        let (name, defaults) = makeTestDefaults(label: "SettingsNavigationShots")
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = AppearanceStore(defaults: defaults)
+        let directory = Self.outputDirectory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        for scheme: AppearanceScheme in [.light, .dark] {
+            var renders = Set<Data>()
+            for pane in SettingsPane.allCases {
+                defaults.set(pane.rawValue, forKey: "edison.settings.lastPane")
+                let url = directory.appendingPathComponent("settings-\(pane.rawValue)-\(scheme.rawValue).png")
+                try appearanceShot(AppearanceRoot(store: store, keepsSystemChrome: true) {
+                    SettingsView().environmentObject(appState).defaultAppStorage(defaults)
+                }, size: NSSize(width: 660, height: 480), scheme: scheme, url: url, attachToWindow: true)
+                renders.insert(try Data(contentsOf: url))
+            }
+            #expect(renders.count == SettingsPane.allCases.count, "Each saved selection must render a different pane")
+        }
+        #expect(appState.settings == originalSettings)
+        #expect(appState.shortcutStore.current == originalShortcuts)
+    }
+
     @Test("Capture native appearance views and verify editor export is theme independent")
     func renderSharedAppearances() throws {
         guard ProcessInfo.processInfo.environment["EDISON_UI_ARTIFACTS"] != nil else { return }
