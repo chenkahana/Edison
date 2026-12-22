@@ -38,6 +38,10 @@ struct CollectionTests {
         appState.createCollection(named: "Personal")
         #expect(appState.collections.map(\.name) == ["Personal", "Work"])
         #expect(appState.selectedCollectionID == appState.collections[0].id)
+
+        appState.createCollection(named: " WORK ")
+        #expect(appState.collections.map(\.name) == ["Personal", "Work"])
+        #expect(appState.selectedCollectionID == appState.collections[1].id, "A taken name opens the collection that has it")
     }
 
     @MainActor
