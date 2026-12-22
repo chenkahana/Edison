@@ -59,7 +59,11 @@ struct SettingsView: View {
         )) {
             ForEach(SettingsPane.allCases) { pane in
                 SettingsPaneContent(pane: pane)
-                    .tabItem { Label(pane.title, systemImage: pane.icon) }
+                    .tabItem {
+                        Text(pane.title)
+                        // VoiceOver on macOS 27 reads the image's description on a focused toolbar button.
+                        Image(nsImage: NSImage(systemSymbolName: pane.icon, accessibilityDescription: pane.title) ?? NSImage())
+                    }
                     .tag(pane)
             }
         }
