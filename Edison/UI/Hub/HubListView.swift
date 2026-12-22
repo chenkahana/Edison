@@ -151,7 +151,7 @@ struct HubListRowView: View {
         .overlay(
             rowShape
                 .strokeBorder(
-                    isSelected ? chrome.color(.accent, or: HubTheme.selectionStroke) : HubTheme.glassStroke.opacity(0.55),
+                    isSelected ? chrome.color(.accent, or: HubTheme.selectionStroke) : HubTheme.cardStroke,
                     lineWidth: isSelected ? 2 : 1
                 )
         )

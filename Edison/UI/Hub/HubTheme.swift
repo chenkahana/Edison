@@ -195,12 +195,19 @@ enum HubTheme {
         light: NSColor(calibratedRed: 1, green: 180 / 255, blue: 90 / 255, alpha: 0.10),
         dark: NSColor(calibratedRed: 1, green: 148 / 255, blue: 0, alpha: 0.10)
     ))
-    static let glassStroke = Color(nsColor: dynamicColor(
-        light: NSColor(calibratedWhite: 1, alpha: 0.26),
-        dark: NSColor(calibratedWhite: 1, alpha: 0.08),
-        lightHighContrast: NSColor(calibratedWhite: 0, alpha: 0.55),
-        darkHighContrast: NSColor(calibratedWhite: 1, alpha: 0.45)
-    ))
+    static let glassStroke = glassStroke(strength: 1)
+    static let cardStroke = glassStroke(strength: 0.55)
+    static let cardStrokeHovered = glassStroke(strength: 0.9)
+
+    /// `strength` softens the standard stroke only; Increase Contrast always draws the full one.
+    private static func glassStroke(strength: CGFloat) -> Color {
+        Color(nsColor: dynamicColor(
+            light: NSColor(calibratedWhite: 1, alpha: 0.26 * strength),
+            dark: NSColor(calibratedWhite: 1, alpha: 0.08 * strength),
+            lightHighContrast: NSColor(calibratedWhite: 0, alpha: 0.55),
+            darkHighContrast: NSColor(calibratedWhite: 1, alpha: 0.45)
+        ))
+    }
     static let dividerOnGlass = Color(nsColor: dynamicColor(
         light: NSColor(calibratedWhite: 0, alpha: 0.10),
         dark: NSColor(calibratedWhite: 1, alpha: 0.10),
@@ -306,6 +313,9 @@ struct VisualEffectView: NSViewRepresentable {
 }
 
 struct HubGlassBackground: View {
+    /// Glass draws its own edge. The opaque shell has none, so the Hub asks for one under Increase
+    /// Contrast; the editor doesn't, since its window has a frame.
+    var outlinesOpaqueShell = false
     @Environment(\.appearanceChrome) private var chrome
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
@@ -341,6 +351,11 @@ struct HubGlassBackground: View {
                     endPoint: .bottom
                 )
                 .clipShape(RoundedRectangle(cornerRadius: HubTheme.Radius.window, style: .continuous))
+            }
+
+            if outlinesOpaqueShell, chrome.increasedContrast, chrome.palette != nil || reduceTransparency {
+                RoundedRectangle(cornerRadius: HubTheme.Radius.window, style: .continuous)
+                    .strokeBorder(HubTheme.glassStroke, lineWidth: 1)
             }
         }
     }

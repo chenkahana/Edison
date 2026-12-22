@@ -160,7 +160,7 @@ struct HubShelfCardView: View {
         .overlay(
             cardShape
                 .strokeBorder(
-                    isSelected ? chrome.color(.accent, or: HubTheme.selectionStroke) : HubTheme.glassStroke.opacity(isHovered ? 0.9 : 0.55),
+                    isSelected ? chrome.color(.accent, or: HubTheme.selectionStroke) : (isHovered ? HubTheme.cardStrokeHovered : HubTheme.cardStroke),
                     lineWidth: isSelected ? 2 : 1
                 )
         )
