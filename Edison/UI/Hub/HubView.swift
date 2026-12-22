@@ -109,7 +109,7 @@ struct HubView: View {
 
     var body: some View {
         ZStack {
-            HubGlassBackground()
+            HubGlassBackground(outlinesOpaqueShell: true)
 
             mainContent
             undoToastOverlay
