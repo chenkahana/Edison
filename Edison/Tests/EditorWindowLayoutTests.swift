@@ -134,18 +134,63 @@ extension EditorWindowLayoutTests {
         let darcula = try #require(store.presets.first { $0.id == "nightshade" })
         store.preview("preset/nightshade")
         defaults.set("appearance", forKey: "edison.settings.lastPane")
-        try appearanceShot(AppearanceRoot(store: store) {
+        try appearanceShot(AppearanceRoot(store: store, isSettings: true) {
             SettingsView().environmentObject(appState).defaultAppStorage(defaults)
-        }, size: NSSize(width: 960, height: 720), scheme: .dark,
+        }, size: NSSize(width: 640, height: 480), scheme: .dark,
            url: directory.appendingPathComponent("theme-darcula-settings.png"), attachToWindow: true)
         var invalidSeed = darcula.palette
         invalidSeed.normal["main"] = "#FFFFFF"
         try appearanceShot(AppearanceRoot(store: store) {
             AppearanceThemeEditor(seed: AppearanceEditorSeed(name: "My Amber", palette: invalidSeed), store: store)
-        }, size: NSSize(width: 510, height: 610), scheme: .dark,
+        }, size: NSSize(width: 510, height: 640), scheme: .dark,
            url: directory.appendingPathComponent("theme-invalid-custom.png"))
         store.cancel()
         #expect(store.activePalette == nil)
+    }
+
+    @Test("Render all six Settings panes in light and dark")
+    func renderSettingsPanes() throws {
+        guard ProcessInfo.processInfo.environment["EDISON_UI_ARTIFACTS"] != nil else { return }
+        _ = NSApplication.shared
+        let (name, defaults) = makeTestDefaults(label: "SettingsPaneShots")
+        let directory = Self.outputDirectory
+        let historyDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: historyDirectory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: name)
+            try? FileManager.default.removeItem(at: historyDirectory)
+        }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let appState = AppState(enableRuntimeServices: false, historyStore: HistoryStore(storageDirectory: historyDirectory))
+        let store = AppearanceStore(defaults: defaults)
+        let settings = appState.settings
+        let shortcuts = appState.shortcutStore.current
+
+        // These are native view renders, not an interactive test of the app's Settings scene.
+        for pane in SettingsPane.allCases {
+            var renders = Set<Data>()
+            defaults.set(pane.rawValue, forKey: "edison.settings.lastPane")
+            for scheme: AppearanceScheme in [.light, .dark] {
+                let url = directory.appendingPathComponent("settings-\(pane.rawValue)-\(scheme.rawValue).png")
+                try appearanceShot(AppearanceRoot(store: store, isSettings: true) {
+                    SettingsView()
+                        .environmentObject(appState)
+                        .defaultAppStorage(defaults)
+                }, size: NSSize(width: SettingsView.width, height: SettingsView.maximumHeight),
+                   scheme: scheme, url: url, attachToWindow: true)
+                renders.insert(try Data(contentsOf: url))
+            }
+            #expect(renders.count == 2, "Light and dark should differ for \(pane.rawValue)")
+        }
+        for scheme: AppearanceScheme in [.light, .dark] {
+            let renders = try SettingsPane.allCases.map { pane in
+                let url = directory.appendingPathComponent("settings-\(pane.rawValue)-\(scheme.rawValue).png")
+                return try Data(contentsOf: url)
+            }
+            #expect(Set(renders).count == SettingsPane.allCases.count, "The six \(scheme.rawValue) panes must render distinct images")
+        }
+        #expect(appState.settings == settings)
+        #expect(appState.shortcutStore.current == shortcuts)
     }
 
     @Test("Render real Hub controls with distinct focus and selection in light and dark")
@@ -175,13 +220,13 @@ extension EditorWindowLayoutTests {
         }
     }
 
-    @Test("The same preview updates existing Mac windows and closing Settings cancels it")
+    @Test("A preview updates the open Hub and editor, leaves Settings native, and ends when Settings closes")
     func liveAppearanceAcrossExistingWindows() async throws {
         _ = NSApplication.shared
         let (name, defaults) = makeTestDefaults(label: "LiveAppearance")
         defer { defaults.removePersistentDomain(forName: name) }
         let store = AppearanceStore(defaults: defaults)
-        let settings = appearanceFixtureWindow(store, cancelOnClose: true)
+        let settings = appearanceFixtureWindow(store, isSettings: true)
         let hub = appearanceFixtureWindow(store)
         let editor = appearanceFixtureWindow(store)
         defer {
@@ -189,16 +234,17 @@ extension EditorWindowLayoutTests {
             hub.orderOut(nil)
             editor.orderOut(nil)
         }
-        let windows = [settings, hub, editor]
+        let windows = [hub, editor]
         try await Task.sleep(for: .milliseconds(350))
         // An unthemed native window at launch is inherited, not explicitly pinned.
-        for window in windows { #expect(window.appearance == nil) }
+        for window in windows + [settings] { #expect(window.appearance == nil) }
         store.preview("preset/nightshade")
         try await Task.sleep(for: .milliseconds(350))
         for window in windows {
             #expect(window.appearance?.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
             #expect(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
         }
+        #expect(settings.appearance == nil)
         store.apply()
         store.preview("preset/bright")
         try await Task.sleep(for: .milliseconds(350))
@@ -217,8 +263,8 @@ extension EditorWindowLayoutTests {
         #expect(editor.appearance == nil)
     }
 
-    private func appearanceFixtureWindow(_ store: AppearanceStore, cancelOnClose: Bool = false) -> NSWindow {
-        let host = NSHostingView(rootView: AppearanceRoot(store: store, cancelPreviewOnClose: cancelOnClose) {
+    private func appearanceFixtureWindow(_ store: AppearanceStore, isSettings: Bool = false) -> NSWindow {
+        let host = NSHostingView(rootView: AppearanceRoot(store: store, isSettings: isSettings) {
             Text("Theme fixture").frame(width: 160, height: 100)
         })
         let frame = NSRect(x: -10_000, y: -10_000, width: 160, height: 100)

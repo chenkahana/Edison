@@ -7,46 +7,57 @@ struct ShortcutEditorRow: View {
     @Binding var shortcut: Shortcut?
     var validationIssues: [ShortcutValidationIssue]
     var failedRegistration: Bool
-    let restoreDefault: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: HubTheme.Space.x3) {
+        let standard = ShortcutSet.defaultShortcut(for: action)
+        let messages = (failedRegistration ? ["macOS couldn't register this. Another app may be using it."] : [])
+            + validationIssues.map(\.message)
+        HStack(spacing: HubTheme.Space.x2) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(action.title)
-                    .foregroundStyle(.primary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                KeyRecorderView(shortcut: $shortcut, actionTitle: action.title)
-                    .frame(width: 210, height: 30)
-
-                Button("Default", action: restoreDefault)
-                    .disabled(ShortcutSet.defaultShortcut(for: action) == shortcut)
-
-                Button("Clear") {
-                    shortcut = nil
+                ForEach(messages, id: \.self) { message in
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .symbolRenderingMode(.multicolor)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
-                .disabled(shortcut == nil)
             }
-
-            if failedRegistration || !validationIssues.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    if failedRegistration {
-                        Text("macOS couldn't register this shortcut. It may conflict with another app.")
-                    }
-                    ForEach(validationIssues.map(\.message), id: \.self) { issue in
-                        Text(issue)
-                    }
-                }
-                .font(.footnote)
-                .foregroundStyle(.orange)
+            Spacer()
+            if let standard, standard != shortcut {
+                RowButton(symbol: "arrow.uturn.backward", label: "Restore default for \(action.title)") { shortcut = standard }
             }
+            if shortcut != nil {
+                RowButton(symbol: "xmark", label: "Clear \(action.title)") { shortcut = nil }
+            }
+            KeyRecorderView(shortcut: $shortcut, actionTitle: action.title, hasIssue: !messages.isEmpty)
+                .frame(width: 132, height: 26)
         }
+    }
+}
+
+private struct RowButton: View {
+    let symbol: String
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 24, height: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 
 private struct KeyRecorderView: NSViewRepresentable {
     @Binding var shortcut: Shortcut?
     let actionTitle: String
+    let hasIssue: Bool
 
     func makeCoordinator() -> Coordinator { Coordinator(shortcut: $shortcut) }
 
@@ -62,6 +73,7 @@ private struct KeyRecorderView: NSViewRepresentable {
 
     func updateNSView(_ field: KeyRecorderField, context: Context) {
         field.displayShortcut = shortcut
+        field.hasIssue = hasIssue
         field.needsDisplay = true
     }
 
@@ -82,28 +94,53 @@ private struct KeyRecorderView: NSViewRepresentable {
 final class KeyRecorderField: NSView {
     fileprivate weak var coordinator: KeyRecorderView.Coordinator?
     var displayShortcut: Shortcut?
-    private(set) var isRecording = false
+    var hasIssue = false
+    private(set) var isRecording = false {
+        didSet {
+            guard isRecording != oldValue else { return }
+            // A registered hotkey never reaches the recorder; it would run its action instead of showing a conflict.
+            if isRecording { HotKeyCenter.shared.suspend() } else { HotKeyCenter.shared.resume() }
+            needsDisplay = true
+            NSAccessibility.post(element: self, notification: .valueChanged)
+        }
+    }
     private var monitor: Any?
 
     // Automatic or restored window focus must not arm the recorder (#127).
     private var explicitlyActivating = false
-    override var acceptsFirstResponder: Bool { explicitlyActivating }
+    // With Full Keyboard Access, Tab reaches it like any button, and Space or Return starts recording.
+    override var acceptsFirstResponder: Bool { explicitlyActivating || NSApp.isFullKeyboardAccessEnabled }
+    override var focusRingMaskBounds: NSRect { bounds }
+    override func drawFocusRingMask() {
+        NSBezierPath(roundedRect: bounds, xRadius: 6, yRadius: 6).fill()
+    }
 
-    deinit {
-        removeMonitor()
+    override func keyDown(with event: NSEvent) {
+        if event.keyCode == 49 || event.keyCode == 36 { _ = activateRecorder() } else { super.keyDown(with: event) }
+    }
+
+    override func accessibilityValue() -> Any? {
+        isRecording ? "Type a shortcut" : displayShortcut.map(shortcutDescription) ?? "Not set"
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        stopRecording()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        if let newWindow {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(finishRecording), name: NSWindow.didResignKeyNotification, object: newWindow
+            )
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let bg: NSColor = isRecording
-            ? NSColor.selectedControlColor.withAlphaComponent(0.18)
-            : NSColor.controlBackgroundColor.withAlphaComponent(0.60)
-        bg.setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 7, yRadius: 7).fill()
-
-        NSColor.separatorColor.setStroke()
-        let border = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7)
-        border.lineWidth = 1
-        border.stroke()
+        let shape = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        (isRecording ? NSColor.controlAccentColor.withAlphaComponent(0.14) : .quaternarySystemFill).setFill()
+        shape.fill()
+        (isRecording ? NSColor.controlAccentColor : hasIssue ? .systemOrange : .separatorColor).setStroke()
+        shape.lineWidth = isRecording || hasIssue ? 1.5 : 1
+        shape.stroke()
 
         let label: String
         if isRecording {
@@ -111,14 +148,14 @@ final class KeyRecorderField: NSView {
         } else if let displayShortcut {
             label = shortcutDescription(displayShortcut)
         } else {
-            label = "Not Set"
+            label = "Record Shortcut"
         }
 
         let paragraph = NSMutableParagraphStyle()
         paragraph.baseWritingDirection = .leftToRight
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 12, weight: .medium),
-            .foregroundColor: isRecording ? NSColor.secondaryLabelColor : NSColor.labelColor,
+            .foregroundColor: isRecording || displayShortcut == nil ? NSColor.secondaryLabelColor : NSColor.labelColor,
             .paragraphStyle: paragraph
         ]
         let str = NSAttributedString(string: label, attributes: attrs)
@@ -135,7 +172,7 @@ final class KeyRecorderField: NSView {
     }
 
     override func becomeFirstResponder() -> Bool {
-        explicitlyActivating && super.becomeFirstResponder()
+        acceptsFirstResponder && super.becomeFirstResponder()
     }
 
     private func activateRecorder() -> Bool {
@@ -144,51 +181,59 @@ final class KeyRecorderField: NSView {
         defer { explicitlyActivating = false }
         guard window.makeFirstResponder(self), window.firstResponder === self else { return false }
         isRecording = true
-        needsDisplay = true
         installMonitor()
         return true
     }
 
     override func resignFirstResponder() -> Bool {
-        isRecording = false
-        needsDisplay = true
-        removeMonitor()
+        stopRecording()
         return true
+    }
+
+    private func stopRecording() {
+        isRecording = false
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    /// Keeps the focus for someone using the keyboard, so Tab goes on from this row.
+    @objc private func finishRecording() {
+        guard isRecording else { return }
+        if acceptsFirstResponder { stopRecording() } else { window?.makeFirstResponder(nil) }
     }
 
     private func installMonitor() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isRecording else { return event }
-            if event.keyCode == 53 {
-                self.window?.makeFirstResponder(nil)
-                return nil
-            }
-
-            if event.keyCode == 51 {
-                self.coordinator?.commit(nil)
-                self.displayShortcut = nil
-                self.needsDisplay = true
-                self.window?.makeFirstResponder(nil)
-                return nil
-            }
-
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            let shortcut = Shortcut(keyCode: UInt32(event.keyCode), modifiers: carbonModifiers(from: mods))
-            self.coordinator?.commit(shortcut)
-            self.displayShortcut = shortcut
-            self.needsDisplay = true
-            self.window?.makeFirstResponder(nil)
-            return nil
+            return self.record(event)
         }
     }
 
-    private func removeMonitor() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+    /// Returns the event when the recorder doesn't use it.
+    func record(_ event: NSEvent) -> NSEvent? {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        finishRecording()
+        switch event.keyCode {
+        case 48 where mods.isDisjoint(with: [.command, .option, .control]):
+            return event // Tab and Shift-Tab move on.
+        case 53:
+            return nil
+        case 51:
+            set(nil)
+        default:
+            set(Shortcut(keyCode: UInt32(event.keyCode), modifiers: carbonModifiers(from: mods)))
+        }
+        return nil
     }
 
-    private func shortcutDescription(_ shortcut: Shortcut) -> String {
+    private func set(_ shortcut: Shortcut?) {
+        displayShortcut = shortcut
+        needsDisplay = true
+        coordinator?.commit(shortcut)
+    }
+
+    fileprivate func shortcutDescription(_ shortcut: Shortcut) -> String {
         var parts: [String] = []
         if shortcut.modifiers & UInt32(controlKey) != 0 { parts.append("\u{2303}") }
         if shortcut.modifiers & UInt32(optionKey) != 0 { parts.append("\u{2325}") }

@@ -67,7 +67,7 @@ signing key before they're installed.
 
 ## Keyboard shortcuts
 
-Global shortcuts can be changed or added in **Settings › Keyboard Shortcuts**.
+Global shortcuts can be changed or added in **Settings › Shortcuts**.
 
 | Global | |
 |---|---|

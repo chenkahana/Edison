@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.4.0 — 2026-12-22
+
+### Settings
+- Settings is redesigned as a standard Mac settings window with six panes: General, Clipboard, Screenshots, Shortcuts, Appearance and Intelligence.
+- Screenshots shows what happens after a capture as two pictures, with a line that says exactly where the screenshot goes.
+- Clipboard shows how full your history is and how much space it takes.
+- Shortcuts are grouped by task, and a conflict shows next to the shortcut that causes it.
+- Themes show as small previews of the Hub. Settings itself keeps the macOS look.
+- If you turned on Launch at Login and macOS still needs your approval, Settings says so and takes you there.
+- A shortcut can be recorded from the keyboard: Tab to it with Full Keyboard Access, then press Space.
+
 ## 2.3.0 — 2026-12-20
 
 Settings → Appearance now has six themes, including Darcula (IntelliJ). Preview any theme before applying it, or make your own. Custom themes stay on this Mac. Themes don't change your screenshots, annotations, or exports.
