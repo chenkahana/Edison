@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import SwiftUI
 
 enum HubTheme {
@@ -62,8 +63,18 @@ enum HubTheme {
         static let size11SemiboldMonoDigit = Font.system(size: Step.s11, weight: .semibold).monospacedDigit()
         /// Code preview continuation line.
         static let size11Monospaced = Font.system(size: Step.s11, design: .monospaced)
-        /// Code preview body text. Snapped from 11.5pt to the s11 step (-0.5pt).
-        static let size11_5Monospaced = Font.system(size: Step.s11, weight: .regular, design: .monospaced)
+        /// Code previews request the alternate zero glyph without touching copied text.
+        static let codePreview: Font = {
+            let base = NSFont.monospacedSystemFont(ofSize: Step.s11, weight: .regular) as CTFont
+            let features: [[String: Int]] = [[
+                kCTFontFeatureTypeIdentifierKey as String: Int(kTypographicExtrasType),
+                kCTFontFeatureSelectorIdentifierKey as String: Int(kSlashedZeroOnSelector)
+            ]]
+            let descriptor = CTFontDescriptorCreateWithAttributes([
+                kCTFontFeatureSettingsAttribute as String: features
+            ] as CFDictionary)
+            return Font(CTFontCreateCopyWithAttributes(base, Step.s11, nil, descriptor))
+        }()
         /// Secondary/path text.
         static let size12Regular = Font.system(size: Step.s12)
         /// Label text.
@@ -133,6 +144,12 @@ enum HubTheme {
         return min(maximumCardSide, max(minimumCardSide, target))
     }
 
+    /// The horizontal Shelf cannot scroll vertically. On a narrow screen the header wraps,
+    /// so the available rail height beats the grid's preferred minimum card size.
+    static func shelfCardSide(for availableHeight: CGFloat) -> CGFloat {
+        min(maximumCardSide, max(0, floor(availableHeight - Space.x2 - Space.x1)))
+    }
+
     /// The real line height for a system font at this size/weight (ascender − descender + leading),
     /// for callers that divide an available height by a line's height to get a line count — so that
     /// number tracks the font actually drawn instead of a constant that drifts from it.
@@ -178,12 +195,19 @@ enum HubTheme {
         light: NSColor(calibratedRed: 1, green: 180 / 255, blue: 90 / 255, alpha: 0.10),
         dark: NSColor(calibratedRed: 1, green: 148 / 255, blue: 0, alpha: 0.10)
     ))
-    static let glassStroke = Color(nsColor: dynamicColor(
-        light: NSColor(calibratedWhite: 1, alpha: 0.26),
-        dark: NSColor(calibratedWhite: 1, alpha: 0.08),
-        lightHighContrast: NSColor(calibratedWhite: 0, alpha: 0.55),
-        darkHighContrast: NSColor(calibratedWhite: 1, alpha: 0.45)
-    ))
+    static let glassStroke = glassStroke(strength: 1)
+    static let cardStroke = glassStroke(strength: 0.55)
+    static let cardStrokeHovered = glassStroke(strength: 0.9)
+
+    /// `strength` softens the standard stroke only; Increase Contrast always draws the full one.
+    private static func glassStroke(strength: CGFloat) -> Color {
+        Color(nsColor: dynamicColor(
+            light: NSColor(calibratedWhite: 1, alpha: 0.26 * strength),
+            dark: NSColor(calibratedWhite: 1, alpha: 0.08 * strength),
+            lightHighContrast: NSColor(calibratedWhite: 0, alpha: 0.55),
+            darkHighContrast: NSColor(calibratedWhite: 1, alpha: 0.45)
+        ))
+    }
     static let dividerOnGlass = Color(nsColor: dynamicColor(
         light: NSColor(calibratedWhite: 0, alpha: 0.10),
         dark: NSColor(calibratedWhite: 1, alpha: 0.10),
@@ -216,16 +240,36 @@ enum HubTheme {
         dark: NSColor(calibratedWhite: 0.11, alpha: 1)
     ))
 
-    static func cardShadowKey(colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color.black.opacity(0.55)
-            : Color.black.opacity(0.18)
+    static func cardShadows(colorScheme: ColorScheme, background: AppearanceRGB?) -> (ambient: Color, key: Color) {
+        // Darken the surrounding surface rather than casting gray over it. System glass
+        // has a warm wash; a custom palette supplies its actual background instead.
+        let surface = background ?? AppearanceRGB(red: 1, green: 0.63, blue: 0.30)
+        let ink = surface.mixed(with: .black, fraction: colorScheme == .dark ? 0.62 : 0.72).color
+        return (ink.opacity(colorScheme == .dark ? 0.30 : 0.08),
+                ink.opacity(colorScheme == .dark ? 0.55 : 0.18))
     }
 
-    static func cardShadowAmbient(colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark
-            ? Color.black.opacity(0.30)
-            : Color.black.opacity(0.08)
+    static let keyboardFocusInk = Color(nsColor: .keyboardFocusIndicatorColor)
+
+    /// Keep the outer selection stroke and the inset keyboard outline independent.
+    /// The backing stroke keeps the focus outline readable over arbitrary palette colors.
+    static func cardFocusOutline(_ shape: RoundedRectangle) -> some View {
+        let inset = shape.inset(by: 3)
+        return inset.strokeBorder(Color(nsColor: .controlBackgroundColor), lineWidth: 4)
+            .overlay(inset.strokeBorder(keyboardFocusInk, lineWidth: 2))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    /// Sample smoothstep so the glass sheen comes in and out softly rather than meeting the
+    /// clear material at a hard slope. Keep its original start and end opacity.
+    static func glassSheenStops(colorScheme: ColorScheme) -> [Gradient.Stop] {
+        let peak: Double = colorScheme == .dark ? 0.06 : 0.14
+        return (0...8).map { index in
+            let t = Double(index) / 8
+            let fade = 1 - t * t * (3 - 2 * t)
+            return .init(color: .white.opacity(peak * fade), location: CGFloat(t))
+        }
     }
 
     private static func dynamicColor(
@@ -269,12 +313,19 @@ struct VisualEffectView: NSViewRepresentable {
 }
 
 struct HubGlassBackground: View {
+    /// Glass draws its own edge. The opaque shell has none, so the Hub asks for one under Increase
+    /// Contrast; the editor doesn't, since its window has a frame.
+    var outlinesOpaqueShell = false
+    @Environment(\.appearanceChrome) private var chrome
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ZStack {
-            if reduceTransparency {
+            if let background = chrome.color(.background) {
+                RoundedRectangle(cornerRadius: HubTheme.Radius.window, style: .continuous)
+                    .fill(background)
+            } else if reduceTransparency {
                 RoundedRectangle(cornerRadius: HubTheme.Radius.window, style: .continuous)
                     .fill(HubTheme.opaqueFallback)
             } else {
@@ -295,14 +346,16 @@ struct HubGlassBackground: View {
                     .strokeBorder(HubTheme.glassStroke, lineWidth: 1)
 
                 LinearGradient(
-                    colors: [
-                        Color.white.opacity(colorScheme == .dark ? 0.06 : 0.14),
-                        Color.white.opacity(0.0)
-                    ],
+                    stops: HubTheme.glassSheenStops(colorScheme: colorScheme),
                     startPoint: .top,
                     endPoint: .bottom
                 )
                 .clipShape(RoundedRectangle(cornerRadius: HubTheme.Radius.window, style: .continuous))
+            }
+
+            if outlinesOpaqueShell, chrome.increasedContrast, chrome.palette != nil || reduceTransparency {
+                RoundedRectangle(cornerRadius: HubTheme.Radius.window, style: .continuous)
+                    .strokeBorder(HubTheme.glassStroke, lineWidth: 1)
             }
         }
     }

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct HubHeaderView: View {
+    @Environment(\.appearanceChrome) private var chrome
     @EnvironmentObject private var appState: AppState
     @Binding var filter: HubFilter
     @Binding var layoutMode: HubLayoutMode
@@ -122,6 +123,7 @@ struct HubHeaderView: View {
             onConfirm(.plainText)
         } label: {
             Label("Plain text", systemImage: "textformat")
+                .lineLimit(1)
                 .font(HubTheme.TypeRamp.size12Semibold)
                 .foregroundStyle(HubTheme.textSecondary)
                 .padding(.horizontal, HubTheme.Space.x3)
@@ -145,6 +147,7 @@ struct HubHeaderView: View {
                 .foregroundStyle(HubTheme.textSecondary)
             TextField("Search words or meaning — try app:Safari", text: $appState.activeQuery)
                 .textFieldStyle(.plain)
+                .foregroundStyle(chrome.color(.text, or: .primary))
                 .font(HubTheme.TypeRamp.size13Regular)
                 .focused($focusedField, equals: .search)
                 .onKeyPress(keys: [.return, .upArrow, .downArrow, .escape], action: handleSearchFieldKey)
@@ -159,8 +162,18 @@ struct HubHeaderView: View {
         .frame(height: HubTheme.searchPillHeight)
         .background(
             Capsule(style: .continuous)
-                .fill(HubTheme.cardFillMuted)
+                .fill(chrome.color(.main, or: HubTheme.cardFillMuted))
         )
+        .overlay {
+            if focusedField == .search {
+                Capsule().strokeBorder(HubTheme.keyboardFocusInk, lineWidth: 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            } else if let outline = chrome.color(.outline) {
+                Capsule().strokeBorder(outline, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
         .frame(maxWidth: .infinity)
     }
 
@@ -287,25 +300,25 @@ struct HubHeaderView: View {
                 if !collection.itemIDs.isEmpty {
                     Text("\(collection.itemIDs.count)")
                         .font(HubTheme.TypeRamp.size11MediumMonoDigit)
-                        .foregroundStyle(isSelected || isTargeted ? HubTheme.accentBrand : HubTheme.textSecondary)
+                        .foregroundStyle(isSelected || isTargeted ? chrome.color(.accent, or: HubTheme.accentBrand) : chrome.color(.muted, or: HubTheme.textSecondary))
                 }
             }
-            .foregroundStyle(isSelected || isTargeted ? HubTheme.accentBrand : HubTheme.textPrimary)
+            .foregroundStyle(isSelected || isTargeted ? chrome.color(.accent, or: HubTheme.accentBrand) : chrome.color(.text, or: HubTheme.textPrimary))
             .padding(.horizontal, HubTheme.Space.x3)
             .frame(height: HubTheme.searchPillHeight)
             .frame(maxWidth: 132)
             .background(
                 shape.fill(
                     isTargeted
-                        ? HubTheme.accentBrand.opacity(0.24)
-                        : (isSelected ? HubTheme.accentBrand.opacity(0.16) : HubTheme.cardFillMuted)
+                        ? chrome.color(.main, or: HubTheme.accentBrand.opacity(0.24))
+                        : (isSelected ? chrome.color(.main, or: HubTheme.accentBrand.opacity(0.16)) : chrome.color(.surface, or: HubTheme.cardFillMuted))
                 )
             )
             .overlay(
                 shape.strokeBorder(
                     isTargeted
-                        ? HubTheme.accentBrand
-                        : (isSelected ? HubTheme.accentBrand.opacity(0.55) : Color.clear),
+                        ? chrome.color(.accent, or: HubTheme.accentBrand)
+                        : (isSelected ? chrome.color(.accent, or: HubTheme.accentBrand.opacity(0.55)) : Color.clear),
                     lineWidth: isTargeted ? 2 : 1
                 )
             )

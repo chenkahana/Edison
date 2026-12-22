@@ -4,6 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct EditorWindowView: View {
+    @Environment(\.appearanceChrome) private var chrome
     @EnvironmentObject private var appState: AppState
 
     var body: some View {
@@ -14,6 +15,7 @@ struct EditorWindowView: View {
             } else {
                 ContentUnavailableView("No Screenshot", systemImage: "photo")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(chrome.color(.background) ?? Color.clear)
             }
         }
         .background(
@@ -41,6 +43,7 @@ private struct EditorTextDraft: Equatable {
 }
 
 private struct EditorSessionView: View {
+    @Environment(\.appearanceChrome) private var chrome
     @EnvironmentObject private var appState: AppState
     @ObservedObject var session: ScreenshotSession
 
@@ -58,16 +61,24 @@ private struct EditorSessionView: View {
         EditorZoom.pinch(baseZoom: zoom, magnification: pinchMagnification)
     }
 
-    private static let palette: [(name: String, color: CodableColor)] = [
-        ("Red", .systemRed),
-        ("Orange", .systemOrange),
-        ("Yellow", CodableColor(nsColor: .systemYellow)),
-        ("Green", CodableColor(nsColor: .systemGreen)),
-        ("Blue", CodableColor(nsColor: .systemBlue)),
-        ("Purple", CodableColor(nsColor: .systemPurple)),
-        ("White", CodableColor(red: 1, green: 1, blue: 1)),
-        ("Black", CodableColor(red: 0.08, green: 0.08, blue: 0.09))
-    ]
+    // Resolve dynamic system colors in the application's OS appearance, not the themed window.
+    // The selected annotation RGB is document data and must not depend on the chrome theme.
+    private static let palette: [(name: String, color: CodableColor)] = {
+        var swatches: [(String, CodableColor)] = []
+        NSApplication.shared.effectiveAppearance.performAsCurrentDrawingAppearance {
+            swatches = [
+                ("Red", .systemRed),
+                ("Orange", .systemOrange),
+                ("Yellow", CodableColor(nsColor: .systemYellow)),
+                ("Green", CodableColor(nsColor: .systemGreen)),
+                ("Blue", CodableColor(nsColor: .systemBlue)),
+                ("Purple", CodableColor(nsColor: .systemPurple)),
+                ("White", CodableColor(red: 1, green: 1, blue: 1)),
+                ("Black", CodableColor(red: 0.08, green: 0.08, blue: 0.09))
+            ]
+        }
+        return swatches
+    }()
 
     private var style: AnnotationStyleSettings { appState.settings.editor.defaultStyle }
 
@@ -140,7 +151,7 @@ private struct EditorSessionView: View {
                 }
             }
             .padding(3)
-            .background(HubTheme.cardFillMuted, in: RoundedRectangle(cornerRadius: HubTheme.Radius.menu, style: .continuous))
+            .background(chrome.color(.main, or: HubTheme.cardFillMuted), in: RoundedRectangle(cornerRadius: HubTheme.Radius.menu, style: .continuous))
 
             Spacer(minLength: HubTheme.Space.x2)
 
@@ -195,15 +206,22 @@ private struct EditorSessionView: View {
         .help("Add to Edison history without copying")
     }
 
+    @ViewBuilder
     private var copyButton: some View {
+        if let fill = chrome.color(.accentFill), let label = chrome.color(.onAccent) {
+            copyAction.buttonStyle(AppearanceFilledButtonStyle(fill: fill, label: label))
+        } else {
+            copyAction.buttonStyle(.borderedProminent).tint(HubTheme.accentBrand)
+        }
+    }
+
+    private var copyAction: some View {
         Button("Copy") {
             commitPreviewIfNeeded()
             appState.copyActiveScreenshot()
         }
         .keyboardShortcut("c", modifiers: .command)
         .help("Copy to clipboard (⌘C) · Copy and close (⌘↩)")
-        .buttonStyle(.borderedProminent)
-        .tint(HubTheme.accentBrand)
     }
 
     /// Narrow-window home for the action buttons, so the toolbar never wraps or crushes them.
@@ -360,7 +378,7 @@ private struct EditorSessionView: View {
             } label: {
                 Text(EditorZoom.formattedPercentage(effectiveZoom))
                     .font(HubTheme.TypeRamp.size11MediumMonoDigit)
-                    .foregroundStyle(EditorZoom.isDefault(effectiveZoom) ? HubTheme.textSecondary : HubTheme.accentBrand)
+                    .foregroundStyle(EditorZoom.isDefault(effectiveZoom) ? chrome.color(.muted, or: HubTheme.textSecondary) : chrome.color(.accent, or: HubTheme.accentBrand))
                     .frame(minWidth: 38, minHeight: 22)
             }
             .buttonStyle(.borderless)
@@ -1047,6 +1065,7 @@ private struct EditorSessionView: View {
 }
 
 private struct EditorToolButton: View {
+    @Environment(\.appearanceChrome) private var chrome
     let tool: ScreenshotTool
     let isSelected: Bool
     let action: () -> Void
@@ -1056,10 +1075,10 @@ private struct EditorToolButton: View {
             Image(systemName: tool.symbolName)
                 .font(HubTheme.TypeRamp.size14Semibold)
                 .frame(width: 30, height: 28)
-                .foregroundStyle(isSelected ? Color.white : HubTheme.textPrimary)
+                .foregroundStyle(isSelected ? chrome.color(.onAccent, or: .white) : chrome.color(.text, or: HubTheme.textPrimary))
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(isSelected ? HubTheme.accentBrand : Color.clear)
+                        .fill(isSelected ? chrome.color(.accentFill, or: HubTheme.accentBrand) : Color.clear)
                 )
                 .contentShape(Rectangle())
         }

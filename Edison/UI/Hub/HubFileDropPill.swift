@@ -202,7 +202,7 @@ struct HubFileDropPill: View {
                     }
                     .clipShape(Capsule())
                     .overlay {
-                        Capsule().strokeBorder(highlight ? Color.green : HubTheme.glassStroke.opacity(0.55),
+                        Capsule().strokeBorder(highlight ? Color.green : HubTheme.cardStroke,
                                               style: StrokeStyle(lineWidth: 1, dash: highlight ? [4, 3] : []))
                             .allowsHitTesting(false)
                     }

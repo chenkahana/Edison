@@ -88,4 +88,198 @@ struct EditorWindowLayoutTests {
         try data.write(to: url, options: .atomic)
     }
 }
+
+extension EditorWindowLayoutTests {
+    @Test("Capture native appearance views and verify editor export is theme independent")
+    func renderSharedAppearances() throws {
+        guard ProcessInfo.processInfo.environment["EDISON_UI_ARTIFACTS"] != nil else { return }
+        let appState = AppState(enableRuntimeServices: false)
+        let (name, defaults) = makeTestDefaults(label: "AppearanceShots")
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = AppearanceStore(defaults: defaults)
+        let directory = Self.outputDirectory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        appState.captureCoordinator.setHistoryItems([
+            makeTextItem("Launch notes • review copy"), makeTextItem("Edison keeps your recent clipboard items."),
+            makeTextItem("https://example.com/release"), makeTextItem("Spacing, contrast, and keyboard focus")
+        ])
+        let fixtureURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/edison-site-screenshot.jpg")
+        let session = ScreenshotSession(draft: ScreenshotDraft(
+            baseImageData: try Data(contentsOf: fixtureURL), fileNameHint: "Public Edison site fixture"
+        ))
+        let ink = CodableColor(red: 1, green: 0.58, blue: 0.1)
+        session.commit(snapshot: ScreenshotDocumentSnapshot(cropRect: nil, annotations: [
+            ScreenshotAnnotation(kind: .rectangle, rect: CGRect(x: 360, y: 300, width: 580, height: 200), color: ink)
+        ]))
+        appState.captureCoordinator.activeScreenshotSession = session
+        let before = try session.renderedPNGData()
+        for (id, label) in [("nightshade", "darcula"), ("bright", "bright")] {
+            store.preview("preset/\(id)")
+            let palette = try #require(store.activePalette)
+            try appearanceShot(
+                AppearanceRoot(store: store) { HubView().environmentObject(appState) },
+                size: NSSize(width: 1100, height: HubTheme.shelfWindowSize.height),
+                scheme: palette.scheme, url: directory.appendingPathComponent("theme-\(label)-hub.png")
+            )
+            try appearanceShot(
+                AppearanceRoot(store: store) { EditorWindowView().environmentObject(appState) },
+                size: NSSize(width: 1000, height: 680), scheme: palette.scheme,
+                url: directory.appendingPathComponent("theme-\(label)-editor.png")
+            )
+            #expect(session.currentSnapshot.annotations.first?.color == ink)
+            #expect(try session.renderedPNGData() == before)
+        }
+        let darcula = try #require(store.presets.first { $0.id == "nightshade" })
+        store.preview("preset/nightshade")
+        defaults.set("appearance", forKey: "edison.settings.lastPane")
+        try appearanceShot(AppearanceRoot(store: store) {
+            SettingsView().environmentObject(appState).defaultAppStorage(defaults)
+        }, size: NSSize(width: 960, height: 720), scheme: .dark,
+           url: directory.appendingPathComponent("theme-darcula-settings.png"), attachToWindow: true)
+        var invalidSeed = darcula.palette
+        invalidSeed.normal["main"] = "#FFFFFF"
+        try appearanceShot(AppearanceRoot(store: store) {
+            AppearanceThemeEditor(seed: AppearanceEditorSeed(name: "My Amber", palette: invalidSeed), store: store)
+        }, size: NSSize(width: 510, height: 610), scheme: .dark,
+           url: directory.appendingPathComponent("theme-invalid-custom.png"))
+        store.cancel()
+        #expect(store.activePalette == nil)
+    }
+
+    @Test("Render real Hub controls with distinct focus and selection in light and dark")
+    func renderHubDesignLanguage() throws {
+        guard ProcessInfo.processInfo.environment["EDISON_UI_ARTIFACTS"] != nil else { return }
+        _ = NSApplication.shared
+        let code = "func checkToken() {\n\tlet token = \"A0O02\"\n}"
+        let item = makeTextItem(code)
+        #expect(item.contentKind == .code)
+        #expect(HubCodePreview.displayText(code).contains("A0O02"))
+        let directory = Self.outputDirectory
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        for scheme: AppearanceScheme in [.light, .dark] {
+            for focus in [false, true] {
+                try appearanceShot(
+                    HubDesignLanguageFixture(item: item, isKeyboardFocused: focus)
+                        .environment(\.colorScheme, scheme == .dark ? .dark : .light),
+                    size: NSSize(width: 540, height: 270), scheme: scheme,
+                    url: directory.appendingPathComponent("hub-language-\(scheme.rawValue)-\(focus ? "focused" : "selected").png"),
+                    attachToWindow: true
+                )
+            }
+            let before = try Data(contentsOf: directory.appendingPathComponent("hub-language-\(scheme.rawValue)-selected.png"))
+            let after = try Data(contentsOf: directory.appendingPathComponent("hub-language-\(scheme.rawValue)-focused.png"))
+            #expect(before != after, "Keyboard focus should change the rendered pixels")
+        }
+    }
+
+    @Test("The same preview updates existing Mac windows and closing Settings cancels it")
+    func liveAppearanceAcrossExistingWindows() async throws {
+        _ = NSApplication.shared
+        let (name, defaults) = makeTestDefaults(label: "LiveAppearance")
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = AppearanceStore(defaults: defaults)
+        let settings = appearanceFixtureWindow(store, cancelOnClose: true)
+        let hub = appearanceFixtureWindow(store)
+        let editor = appearanceFixtureWindow(store)
+        defer {
+            settings.orderOut(nil)
+            hub.orderOut(nil)
+            editor.orderOut(nil)
+        }
+        let windows = [settings, hub, editor]
+        try await Task.sleep(for: .milliseconds(350))
+        // An unthemed native window at launch is inherited, not explicitly pinned.
+        for window in windows { #expect(window.appearance == nil) }
+        store.preview("preset/nightshade")
+        try await Task.sleep(for: .milliseconds(350))
+        for window in windows {
+            #expect(window.appearance?.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+            #expect(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        }
+        store.apply()
+        store.preview("preset/bright")
+        try await Task.sleep(for: .milliseconds(350))
+        for window in windows {
+            #expect(window.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua)
+        }
+        settings.close()
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(store.selection == "preset/nightshade")
+        #expect(store.previewSelection == nil)
+        #expect(hub.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        #expect(editor.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+        store.restoreSystem()
+        try await Task.sleep(for: .milliseconds(350))
+        #expect(hub.appearance == nil)
+        #expect(editor.appearance == nil)
+    }
+
+    private func appearanceFixtureWindow(_ store: AppearanceStore, cancelOnClose: Bool = false) -> NSWindow {
+        let host = NSHostingView(rootView: AppearanceRoot(store: store, cancelPreviewOnClose: cancelOnClose) {
+            Text("Theme fixture").frame(width: 160, height: 100)
+        })
+        let frame = NSRect(x: -10_000, y: -10_000, width: 160, height: 100)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+        return window
+    }
+
+    private func appearanceShot<Content: View>(_ content: Content, size: NSSize,
+                                               scheme: AppearanceScheme, url: URL,
+                                               attachToWindow: Bool = false) throws {
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []
+        host.frame = NSRect(origin: .zero, size: size)
+        let appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        host.appearance = appearance
+        let window: NSWindow? = attachToWindow
+            ? NSWindow(contentRect: host.frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            : nil
+        if let window {
+            window.isReleasedWhenClosed = false
+            window.appearance = appearance
+            window.contentView = host
+            window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+            window.orderFrontRegardless()
+        }
+        defer { window?.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+        host.layoutSubtreeIfNeeded()
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        let png = try #require(rep.representation(using: .png, properties: [:]))
+        try png.write(to: url, options: .atomic)
+    }
+}
+
+/// Mounts a real shelf card on real Hub glass with both visual states, independent of
+/// whether the offscreen runner allows the window to become key. This is a rendering test;
+/// the normal Shelf/Grid callers still derive this state from SwiftUI keyboard focus.
+private struct HubDesignLanguageFixture: View {
+    let item: ClipboardItem
+    let isKeyboardFocused: Bool
+    @FocusState private var focusedField: HubFocusTarget?
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            HubGlassBackground()
+            HubShelfCardView(
+                item: item, focusedField: $focusedField, sideLength: 188,
+                collections: [], isSelected: true, isKeyboardFocused: isKeyboardFocused, quickPasteNumber: 1,
+                isInCollection: { _ in false }, onSelect: {}, onActivate: {},
+                onPasteAsPlainText: {}, onCopy: {}, onToggleFavorite: {},
+                onToggleCollectionMembership: { _ in }, onExport: {}, onShare: {}, onDelete: {},
+                makeDragItemProvider: { NSItemProvider() }
+            )
+            .padding(28)
+        }
+    }
+}
+
 #endif

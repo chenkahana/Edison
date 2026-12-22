@@ -7,8 +7,10 @@ struct EdisonApp: App {
     // The Hub and screenshot editor windows are created by AppDelegate (see WindowRouter).
     var body: some Scene {
         Settings {
-            SettingsView()
-                .environmentObject(appDelegate.appState)
+            AppearanceRoot(store: appDelegate.appearanceStore, cancelPreviewOnClose: true) {
+                SettingsView()
+                    .environmentObject(appDelegate.appState)
+            }
         }
     }
 }

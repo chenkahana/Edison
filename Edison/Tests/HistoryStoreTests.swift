@@ -106,5 +106,99 @@ struct HistoryStoreTests {
         }
         #expect(loaded.map(\.id) == [item.id])
     }
+
+    // MARK: - Saving off the main thread (#149)
+
+    /// Thread-safe recorder for the store's test seams, which run on its I/O queue.
+    private final class Recorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var encodedOnMain: [Bool] = []
+        private var writes = 0
+        let written = DispatchSemaphore(value: 0)
+
+        func encoded(onMain: Bool) { lock.withLock { encodedOnMain.append(onMain) } }
+        func wrote() {
+            lock.withLock { writes += 1 }
+            written.signal()
+        }
+        var encodes: [Bool] { lock.withLock { encodedOnMain } }
+        var writeCount: Int { lock.withLock { writes } }
+    }
+
+    private func attach(_ recorder: Recorder, to store: HistoryStore) {
+        store.onEncode = { recorder.encoded(onMain: $0) }
+        store.onWrite = { recorder.wrote() }
+    }
+
+    @Test("Saving from the main thread encodes on the I/O queue, not on main")
+    @MainActor
+    func saveEncodesOffMain() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let store = HistoryStore(storageDirectory: directory, saveDelay: 0.01)
+        let recorder = Recorder()
+        attach(recorder, to: store)
+
+        #expect(Thread.isMainThread)
+        store.save(items: [makeTextItem("from main")], collections: [])
+        #expect(recorder.written.wait(timeout: .now() + 5) == .success)
+
+        #expect(recorder.encodes == [false])
+        #expect(store.load().0.first?.payload == .text("from main"))
+    }
+
+    @Test("A burst of saves writes once, with the latest snapshot")
+    func burstOfSavesWritesOnce() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let store = HistoryStore(storageDirectory: directory, saveDelay: 0.2)
+        let recorder = Recorder()
+        attach(recorder, to: store)
+
+        for index in 0..<20 {
+            store.save(items: [makeTextItem("item \(index)")], collections: [])
+        }
+        #expect(recorder.written.wait(timeout: .now() + 5) == .success)
+        // Give any (wrong) second write time to land.
+        Thread.sleep(forTimeInterval: 0.4)
+
+        #expect(recorder.writeCount == 1)
+        let (items, _) = store.load()
+        #expect(items.map(\.payload) == [.text("item 19")])
+    }
+
+    @Test("flush() writes a pending save at once, and the delayed write then does nothing")
+    func flushWritesPendingSave() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let store = HistoryStore(storageDirectory: directory, saveDelay: 0.2)
+        let recorder = Recorder()
+        attach(recorder, to: store)
+
+        store.save(items: [makeTextItem("before quit")], collections: [])
+        store.flush()
+
+        #expect(recorder.writeCount == 1)
+        #expect(HistoryStore(storageDirectory: directory).load().0.map(\.payload) == [.text("before quit")])
+
+        Thread.sleep(forTimeInterval: 0.4)
+        #expect(recorder.writeCount == 1)
+    }
+
+    @Test("history.json is written compact, not pretty-printed")
+    func fileIsCompact() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let store = HistoryStore(storageDirectory: directory)
+        store.save(items: [makeTextItem("compact")], collections: [])
+        store.flush()
+
+        let data = try Data(contentsOf: directory.appendingPathComponent("history.json"))
+        #expect(!data.contains(UInt8(ascii: "\n")))
+    }
 }
 #endif
