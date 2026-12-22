@@ -460,9 +460,14 @@ struct CarrierFlowSmokeTests {
         coordinator.openEditor(for: session, from: .selection)
         await waitUntil({ window.alphaValue == 1 }, timeoutSeconds: 3)
         #expect(window.alphaValue == 1)
+        // The editor's Dock icon can resize the Dock, which posts this with every display unchanged.
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
         // Past the landing.
         await waitUntil({ !coordinator.carrier.isActive }, timeoutSeconds: 0.3)
-        #expect(coordinator.carrier.isActive, "the screenshot left before the editor drew it")
+        #expect(coordinator.carrier.isActive, """
+        the screenshot left before the editor drew it; editor \(window.frame), display \(screen.frame), \
+        displays now \(NSScreen.screens.map(\.frame))
+        """)
 
         drawnSessionID = session.id
         await waitUntil({ !coordinator.carrier.isActive }, timeoutSeconds: 3)

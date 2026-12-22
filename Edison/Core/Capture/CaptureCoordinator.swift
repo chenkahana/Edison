@@ -155,7 +155,9 @@ final class CaptureCoordinator: ObservableObject {
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.interruptCarrier()
+                // Also posted when only the Dock or menu bar changed; the motion can go on then.
+                guard let self, !NSScreen.screens.contains(where: { $0.frame == self.carrier.displayFrame }) else { return }
+                self.interruptCarrier()
             }
         }
     }
