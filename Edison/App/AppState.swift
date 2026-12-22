@@ -493,7 +493,10 @@ final class AppState: ObservableObject {
     func createCollection(named name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        guard !collections.contains(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) else { return }
+        if let existing = collections.first(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
+            selectedCollectionID = existing.id
+            return
+        }
 
         let collection = ItemCollection(name: trimmed)
         collections.insert(collection, at: 0)
