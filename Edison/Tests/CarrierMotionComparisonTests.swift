@@ -364,8 +364,9 @@ struct CarrierFlowSmokeTests {
     }
 
     private func waitUntil(_ condition: () -> Bool, timeoutSeconds: Double) async {
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        while !condition(), Date() < deadline {
+        // Counts turns on the main actor, not wall time: other suites can hold the main thread for seconds, and
+        // the motion under test can't advance then either.
+        for _ in 0..<Int(timeoutSeconds * 100) where !condition() {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
     }

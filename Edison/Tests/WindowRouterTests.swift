@@ -153,8 +153,7 @@ struct WindowRouterTests {
         router.revealEditor(duration: 0)
         // The queued part of openEditor runs before this does.
         await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
-        let deadline = Date().addingTimeInterval(5)
-        while window.alphaValue != 1, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<500 where window.alphaValue != 1 { try await Task.sleep(for: .milliseconds(10)) }
 
         #expect(window.alphaValue == 1)
     }
