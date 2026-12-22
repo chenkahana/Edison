@@ -89,6 +89,9 @@ final class CaptureCoordinator: ObservableObject {
     private let carrier = CaptureCarrier()
     /// Runs when the current carrier lands or is interrupted: reveals the thumbnail or the editor.
     private var pendingReveal: (() -> Void)?
+    /// The capture whose pixels the carrier shows, and whether it is on its way to the editor.
+    private var carriedDraftID: UUID?
+    private var carrierTargetsEditor = false
     /// Bumped to drop a landing that a newer capture or an interruption has superseded.
     private var landingToken = 0
     private var screenObserver: NSObjectProtocol?
@@ -243,8 +246,9 @@ final class CaptureCoordinator: ObservableObject {
         activeScreenshotSession = session
         lastScreenshotSession = session.duplicateForEditing()
         // A click on the held thumbnail while the carrier is still landing: the carrier keeps its current
-        // position and travels to the editor instead. The thumbnail is not revealed.
-        if source == .thumbnail, carrier.isActive, pendingReveal != nil {
+        // position and travels to the editor instead. The thumbnail is not revealed. A thumbnail of any other
+        // capture starts its own motion: the carrier would show the wrong pixels.
+        if source == .thumbnail, carrier.isActive, pendingReveal != nil, carriedDraftID == session.draft.id {
             retargetCarrierToEditor()
             return
         }
@@ -285,6 +289,8 @@ final class CaptureCoordinator: ObservableObject {
             displayFrame: screen.frame,
             contentsScale: CaptureCarrierGeometry.carrierContentsScale(cropPixelWidth: image.width, selectionPointWidth: start.width)
         )
+        carriedDraftID = session.draft.id
+        carrierTargetsEditor = true
         landingToken += 1
         let token = landingToken
         pendingReveal = { [weak self] in
@@ -306,6 +312,8 @@ final class CaptureCoordinator: ObservableObject {
         displayID: CGDirectDisplayID?,
         selection: CGRect?
     ) {
+        // An editor opened while this capture was being taken may still be waiting for its own landing.
+        interruptCarrier()
         let screen = Self.screen(for: displayID)
         let image = Self.cgImage(from: data)
         let thumbnail = CaptureThumbnail.frame(pngData: data, on: screen)
@@ -320,6 +328,8 @@ final class CaptureCoordinator: ObservableObject {
             return
         }
 
+        carriedDraftID = session.draft.id
+        carrierTargetsEditor = false
         landingToken += 1
         let token = landingToken
         // Held first, so a click or right swipe on the landing spot is live from the start of the travel.
@@ -346,6 +356,7 @@ final class CaptureCoordinator: ObservableObject {
     /// current position and travels to the editor canvas; the thumbnail is not revealed.
     private func retargetCarrierToEditor() {
         windowRouter?.openEditor(startingHidden: true)
+        carrierTargetsEditor = true
         landingToken += 1
         let token = landingToken
         pendingReveal = { [weak self] in
@@ -360,17 +371,30 @@ final class CaptureCoordinator: ObservableObject {
     func thumbnailSwipedWhileHeld() -> CGRect? {
         guard carrier.isActive else { return nil }
         let rect = carrier.currentGlobalRect
+        dropCarrier()
+        return rect
+    }
+
+    /// The editor is closing: a carrier still on its way to it must not land and show it again. A carrier on
+    /// its way to a thumbnail is left alone.
+    func editorWillClose() {
+        guard carrier.isActive, carrierTargetsEditor else { return }
+        dropCarrier()
+    }
+
+    /// Removes the carrier without revealing what it was carrying.
+    private func dropCarrier() {
         landingToken += 1
         pendingReveal = nil
         carrier.cancel()
-        return rect
     }
 
     /// Retries until the editor canvas has laid out (up to about 0.5 s), then travels to its fitted image
     /// rectangle. A destination on another display, or one that never appears, fades the carrier out instead.
     private func travelToEditorCanvas(token: Int, attempt: Int, displayFrame: CGRect) {
         guard token == landingToken, carrier.isActive else { return }
-        if let target = windowRouter?.editorCanvasScreenRect() {
+        if let imageSize = activeScreenshotSession?.visibleImageRect.size,
+           let target = windowRouter?.editorCanvasScreenRect(imageSize: imageSize) {
             if displayFrame.intersects(target) {
                 carrier.travel(toGlobal: target) { [weak self] in
                     self?.landed(token: token)

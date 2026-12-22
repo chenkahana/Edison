@@ -694,6 +694,7 @@ final class AppState: ObservableObject {
     func closeEditorImmediately() {
         TemporaryFiles.purge(.dragOut)
         showEditorDiscardAlert = false
+        captureCoordinator.editorWillClose()
         windowRouter?.dismissEditor()
         captureCoordinator.activeScreenshotSession = nil
     }

@@ -194,10 +194,14 @@ final class WindowRouter {
             return
         }
 
+        let generation = editorFadeGeneration
         openEditorAction?()
         DispatchQueue.main.async {
             guard let editorWindow = self.resolveEditorWindow() else { return }
-            editorWindow.alphaValue = startingHidden ? 0 : 1
+            // A reveal in this same turn already set the visibility it wants.
+            if generation == self.editorFadeGeneration {
+                editorWindow.alphaValue = startingHidden ? 0 : 1
+            }
             editorWindow.makeKeyAndOrderFront(nil)
             editorWindow.orderFrontRegardless()
         }
@@ -215,13 +219,19 @@ final class WindowRouter {
         }
     }
 
-    /// The editor canvas's fitted-image frame in global screen space, or nil until the editor has laid out.
-    /// The canvas reports its frame in its hosting view's space (`EditorCanvasFrame`); this converts it.
-    func editorCanvasScreenRect() -> CGRect? {
+    /// Where the editor draws an image of `imageSize` at its default zoom, in global screen space, or nil until
+    /// the editor has laid out. The canvas reports its viewport in its hosting view's space
+    /// (`EditorCanvasFrame`), which stays valid when the next capture has another shape.
+    func editorCanvasScreenRect(imageSize: CGSize) -> CGRect? {
         guard let editorWindow = resolveEditorWindow(),
               let contentView = editorWindow.contentView,
               let canvas = EditorCanvasFrame.current else { return nil }
-        return editorWindow.convertToScreen(contentView.convert(canvas, to: nil))
+        let fitted = CaptureCarrierGeometry.editorFittedRect(
+            imageSize: imageSize,
+            canvasSize: canvas.size,
+            padding: HubTheme.Space.x3
+        ).offsetBy(dx: canvas.minX, dy: canvas.minY)
+        return editorWindow.convertToScreen(contentView.convert(fitted, to: nil))
     }
 
     /// Editor close: a 0.15 s opacity fade, then the window is removed and reset for the next open.

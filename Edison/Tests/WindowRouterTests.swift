@@ -137,6 +137,54 @@ struct WindowRouterTests {
         #expect(!router.isHubPresented,
                 "hub must be dismissed after explicit dismissHub call")
     }
+
+    @MainActor
+    @Test("Revealing a newly created editor in the same turn leaves it visible")
+    func revealSurvivesEditorCreation() async throws {
+        let router = makeRouter()
+        let window = makeEditorWindow()
+        defer { window.close() }
+        router.setOpenEditorAction {
+            router.registerEditorWindow(window)
+            window.identifier = nil // keep other suites' routers from finding it
+        }
+
+        router.openEditor(startingHidden: true)
+        router.revealEditor(duration: 0)
+        // The queued part of openEditor runs before this does.
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        let deadline = Date().addingTimeInterval(5)
+        while window.alphaValue != 1, Date() < deadline { try await Task.sleep(for: .milliseconds(10)) }
+
+        #expect(window.alphaValue == 1)
+    }
+
+    @MainActor
+    @Test("The carrier target is the fitted image, not the canvas viewport")
+    func canvasTargetIsFittedImage() throws {
+        let router = makeRouter()
+        let window = makeEditorWindow()
+        let oldCanvas = EditorCanvasFrame.current
+        EditorCanvasFrame.current = CGRect(x: 0, y: 0, width: 900, height: 700)
+        defer {
+            EditorCanvasFrame.current = oldCanvas
+            window.close()
+        }
+        router.registerEditorWindow(window)
+        window.identifier = nil
+
+        let target = try #require(router.editorCanvasScreenRect(imageSize: CGSize(width: 600, height: 400)))
+        #expect(abs(target.width - 876) < 0.01)
+        #expect(abs(target.height - 584) < 0.01)
+    }
+
+    @MainActor
+    private func makeEditorWindow() -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 700),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        return window
+    }
 }
 
 #endif

@@ -337,11 +337,13 @@ struct CarrierFlowSmokeTests {
         var fades: [Bool] = []
     }
 
-    private func makeCoordinator(recorder: Recorder, reduceMotion: Bool) -> CaptureCoordinator {
-        let coordinator = CaptureCoordinator(captureEngine: CaptureEngine(), windowRouter: nil)
+    private func makeCoordinator(recorder: Recorder, reduceMotion: Bool, router: WindowRouter? = nil) -> CaptureCoordinator {
+        let coordinator = CaptureCoordinator(captureEngine: CaptureEngine(), windowRouter: router)
         coordinator.currentSettings = {
             var settings = AppSettings.default
             settings.capture.openEditorAfterCapture = false
+            // The default also copies, which would replace the clipboard of whoever runs the tests.
+            settings.capture.defaultResult = .openEditorOnly
             return settings
         }
         coordinator.thumbnailHold = { _, _, _ in recorder.holds += 1 }
@@ -389,7 +391,7 @@ struct CarrierFlowSmokeTests {
     }
 
     @Test("Real coordinator, click during landing: the thumbnail is not revealed after the retarget")
-    func retargetSmoke() async {
+    func retargetSmoke() async throws {
         _ = NSApplication.shared
         guard let screen = NSScreen.main,
               let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
@@ -401,14 +403,83 @@ struct CarrierFlowSmokeTests {
         let rect = CGRect(x: screen.frame.minX + 100, y: screen.frame.minY + 100, width: 300, height: 200)
         let data = pngData()
         await coordinator.handleCaptureResult(.success(data: data, displayID: number.uint32Value, rect: rect))
-        let draft = ScreenshotDraft(baseImageData: data, fileNameHint: "smoke", captureDisplayID: number.uint32Value, captureRect: rect)
-        let session = ScreenshotSession(draft: draft)
+        let session = try #require(coordinator.activeScreenshotSession).duplicateForEditing()
         // Click while the carrier is still in flight.
         coordinator.openEditor(for: session, from: .thumbnail)
         // Let the retarget run its full canvas wait (about 0.5 s) and any stray landing.
         try? await Task.sleep(nanoseconds: 1_000_000_000)
         #expect(recorder.reveals.isEmpty, "a thumbnail was revealed after the click retargeted the carrier")
         #expect(recorder.fades.isEmpty)
+    }
+
+    @Test("A click on another capture's thumbnail does not take over this carrier")
+    func otherThumbnailDoesNotRetarget() async throws {
+        _ = NSApplication.shared
+        let screen = try #require(NSScreen.main)
+        let displayID = try #require(Self.displayID(of: screen))
+        let recorder = Recorder()
+        let coordinator = makeCoordinator(recorder: recorder, reduceMotion: false)
+        let rect = CGRect(x: screen.frame.minX + 100, y: screen.frame.minY + 100, width: 300, height: 200)
+        await coordinator.handleCaptureResult(.success(data: pngData(), displayID: displayID, rect: rect))
+        coordinator.openEditor(for: session(on: displayID, rect: rect), from: .thumbnail)
+        #expect(recorder.reveals.count == 1, "the first carrier should end at its thumbnail, not travel on with the wrong pixels")
+        coordinator.editorWillClose()
+    }
+
+    @Test("A capture that lands on a thumbnail first shows an editor still waiting for its carrier")
+    func newCaptureRevealsWaitingEditor() async throws {
+        let screen = try #require(NSScreen.main)
+        let displayID = try #require(Self.displayID(of: screen))
+        let (router, window) = makeEditorRouter()
+        defer { window.close() }
+        let coordinator = makeCoordinator(recorder: Recorder(), reduceMotion: false, router: router)
+        let rect = CGRect(x: screen.frame.minX + 100, y: screen.frame.minY + 100, width: 300, height: 200)
+        coordinator.openEditor(for: session(on: displayID, rect: rect), from: .selection)
+        #expect(window.alphaValue == 0)
+        await coordinator.handleCaptureResult(.success(data: pngData(), displayID: displayID, rect: rect))
+        await waitUntil({ window.alphaValue == 1 }, timeoutSeconds: 5)
+        #expect(window.alphaValue == 1)
+        withExtendedLifetime(router) {}
+    }
+
+    @Test("A carrier on its way to an editor that closes never reveals it")
+    func closeDropsEditorCarrier() async throws {
+        let screen = try #require(NSScreen.main)
+        let displayID = try #require(Self.displayID(of: screen))
+        let (router, window) = makeEditorRouter()
+        defer { window.close() }
+        let coordinator = makeCoordinator(recorder: Recorder(), reduceMotion: false, router: router)
+        let rect = CGRect(x: screen.frame.minX + 100, y: screen.frame.minY + 100, width: 300, height: 200)
+        coordinator.openEditor(for: session(on: displayID, rect: rect), from: .selection)
+        coordinator.editorWillClose()
+        // A new capture reveals whatever is still waiting on a carrier, so nothing may be waiting now.
+        await coordinator.handleCaptureResult(.success(data: pngData(), displayID: displayID, rect: rect))
+        await waitUntil({ window.alphaValue > 0 }, timeoutSeconds: 0.5)
+        #expect(window.alphaValue == 0)
+        withExtendedLifetime(router) {} // the coordinator holds it weakly
+    }
+
+    private static func displayID(of screen: NSScreen) -> CGDirectDisplayID? {
+        (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    private func session(on displayID: CGDirectDisplayID, rect: CGRect) -> ScreenshotSession {
+        ScreenshotSession(draft: ScreenshotDraft(
+            baseImageData: pngData(), fileNameHint: "smoke", captureDisplayID: displayID, captureRect: rect
+        ))
+    }
+
+    private func makeEditorRouter() -> (router: WindowRouter, window: NSWindow) {
+        _ = NSApplication.shared
+        let origin = NSScreen.main?.frame.origin ?? .zero
+        let window = NSWindow(contentRect: NSRect(x: origin.x + 50, y: origin.y + 50, width: 600, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let router = WindowRouter()
+        router.registerEditorWindow(window)
+        // Other suites' routers look windows up by this identifier; this one is already registered.
+        window.identifier = nil
+        return (router, window)
     }
 
     @Test("Real coordinator, Reduce Motion: no hold and no carrier, opacity-only fade")
