@@ -45,6 +45,7 @@ private struct HistoryUsage: View {
         }
         .padding(.vertical, HubTheme.Space.x1)
         .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isStaticText)
         .accessibilityLabel("History")
         .accessibilityValue("\(count) of \(limit) items, \(storage?.formatted(.byteCount(style: .file)) ?? "calculating size")")
         .task(id: count) {

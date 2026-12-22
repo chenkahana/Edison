@@ -9,6 +9,7 @@ final class HotKeyCenter {
     private var eventHandler: EventHandlerRef?
     private var bindings: [UInt32: ShortcutAction] = [:]
     private var callback: ((ShortcutAction) -> Void)?
+    private var applied: ShortcutSet?
     private(set) var failedRegistrations: [ShortcutAction] = []
 
     private init() {
@@ -20,6 +21,7 @@ final class HotKeyCenter {
     }
 
     func apply(shortcuts: ShortcutSet) {
+        applied = shortcuts
         unregisterAll()
         bindings.removeAll()
         failedRegistrations.removeAll()
@@ -44,6 +46,15 @@ final class HotKeyCenter {
             hotKeyRefs.append(hotKeyRef)
             bindings[hotKeyID.id] = action
         }
+    }
+
+    /// Lets every key reach the app, until `resume()`.
+    func suspend() {
+        unregisterAll()
+    }
+
+    func resume() {
+        if let applied { apply(shortcuts: applied) }
     }
 
     private func unregisterAll() {

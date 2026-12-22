@@ -74,7 +74,6 @@ private struct KeyRecorderView: NSViewRepresentable {
     func updateNSView(_ field: KeyRecorderField, context: Context) {
         field.displayShortcut = shortcut
         field.hasIssue = hasIssue
-        field.setAccessibilityValue(shortcut.map(field.shortcutDescription) ?? "Not set")
         field.needsDisplay = true
     }
 
@@ -96,7 +95,15 @@ final class KeyRecorderField: NSView {
     fileprivate weak var coordinator: KeyRecorderView.Coordinator?
     var displayShortcut: Shortcut?
     var hasIssue = false
-    private(set) var isRecording = false
+    private(set) var isRecording = false {
+        didSet {
+            guard isRecording != oldValue else { return }
+            // A registered hotkey never reaches the recorder; it would run its action instead of showing a conflict.
+            if isRecording { HotKeyCenter.shared.suspend() } else { HotKeyCenter.shared.resume() }
+            needsDisplay = true
+            NSAccessibility.post(element: self, notification: .valueChanged)
+        }
+    }
     private var monitor: Any?
 
     // Automatic or restored window focus must not arm the recorder (#127).
@@ -112,8 +119,19 @@ final class KeyRecorderField: NSView {
         if event.keyCode == 49 || event.keyCode == 36 { _ = activateRecorder() } else { super.keyDown(with: event) }
     }
 
-    deinit {
-        removeMonitor()
+    override func accessibilityValue() -> Any? {
+        isRecording ? "Type a shortcut" : displayShortcut.map(shortcutDescription) ?? "Not set"
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        stopRecording()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        if let newWindow {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(finishRecording), name: NSWindow.didResignKeyNotification, object: newWindow
+            )
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -163,48 +181,56 @@ final class KeyRecorderField: NSView {
         defer { explicitlyActivating = false }
         guard window.makeFirstResponder(self), window.firstResponder === self else { return false }
         isRecording = true
-        needsDisplay = true
         installMonitor()
         return true
     }
 
     override func resignFirstResponder() -> Bool {
-        isRecording = false
-        needsDisplay = true
-        removeMonitor()
+        stopRecording()
         return true
+    }
+
+    private func stopRecording() {
+        isRecording = false
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+    }
+
+    /// Keeps the focus for someone using the keyboard, so Tab goes on from this row.
+    @objc private func finishRecording() {
+        guard isRecording else { return }
+        if acceptsFirstResponder { stopRecording() } else { window?.makeFirstResponder(nil) }
     }
 
     private func installMonitor() {
         guard monitor == nil else { return }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isRecording else { return event }
-            if event.keyCode == 53 {
-                self.window?.makeFirstResponder(nil)
-                return nil
-            }
-
-            if event.keyCode == 51 {
-                self.coordinator?.commit(nil)
-                self.displayShortcut = nil
-                self.needsDisplay = true
-                self.window?.makeFirstResponder(nil)
-                return nil
-            }
-
-            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            let shortcut = Shortcut(keyCode: UInt32(event.keyCode), modifiers: carbonModifiers(from: mods))
-            self.coordinator?.commit(shortcut)
-            self.displayShortcut = shortcut
-            self.needsDisplay = true
-            self.window?.makeFirstResponder(nil)
-            return nil
+            return self.record(event)
         }
     }
 
-    private func removeMonitor() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
+    /// Returns the event when the recorder doesn't use it.
+    func record(_ event: NSEvent) -> NSEvent? {
+        let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        finishRecording()
+        switch event.keyCode {
+        case 48 where mods.isDisjoint(with: [.command, .option, .control]):
+            return event // Tab and Shift-Tab move on.
+        case 53:
+            return nil
+        case 51:
+            set(nil)
+        default:
+            set(Shortcut(keyCode: UInt32(event.keyCode), modifiers: carbonModifiers(from: mods)))
+        }
+        return nil
+    }
+
+    private func set(_ shortcut: Shortcut?) {
+        displayShortcut = shortcut
+        needsDisplay = true
+        coordinator?.commit(shortcut)
     }
 
     fileprivate func shortcutDescription(_ shortcut: Shortcut) -> String {
