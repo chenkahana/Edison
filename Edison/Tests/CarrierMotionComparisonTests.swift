@@ -460,7 +460,8 @@ struct CarrierFlowSmokeTests {
         coordinator.openEditor(for: session, from: .selection)
         await waitUntil({ window.alphaValue == 1 }, timeoutSeconds: 3)
         #expect(window.alphaValue == 1)
-        try await Task.sleep(for: .milliseconds(300)) // past the landing
+        // Past the landing, in main-actor turns: a stalled runner must not use up the carrier's 50-turn limit.
+        await waitUntil({ !coordinator.carrier.isActive }, timeoutSeconds: 0.3)
         #expect(coordinator.carrier.isActive, "the screenshot left before the editor drew it")
 
         EditorCanvas.drawnSessionID = session.id
