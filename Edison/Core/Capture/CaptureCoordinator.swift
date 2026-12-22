@@ -86,7 +86,8 @@ final class CaptureCoordinator: ObservableObject {
         case thumbnail
     }
 
-    private let carrier = CaptureCarrier()
+    /// Read by tests; only the coordinator drives it.
+    let carrier = CaptureCarrier()
     /// Runs when the current carrier lands or is interrupted: reveals the thumbnail or the editor.
     private var pendingReveal: (() -> Void)?
     /// The capture whose pixels the carrier shows, and whether it is on its way to the editor.
@@ -395,9 +396,15 @@ final class CaptureCoordinator: ObservableObject {
         guard token == landingToken, carrier.isActive else { return }
         if let imageSize = activeScreenshotSession?.visibleImageRect.size,
            let target = windowRouter?.editorCanvasScreenRect(imageSize: imageSize) {
-            if displayFrame.intersects(target) {
+            if CaptureCarrierPlan.canTravel(to: target, on: displayFrame) {
                 carrier.travel(toGlobal: target) { [weak self] in
-                    self?.landed(token: token)
+                    self?.landedOnEditor(token: token, attempt: 0)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + CaptureCarrierPlan.editorRevealDelay) { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, token == self.landingToken else { return }
+                        self.runPendingReveal()
+                    }
                 }
             } else {
                 abandonCarrier(fadeOutDuration: CaptureCarrierPlan.fadeInDuration)
@@ -415,13 +422,31 @@ final class CaptureCoordinator: ObservableObject {
         }
     }
 
-    /// The carrier arrived: reveal what it was carrying, then remove the carrier in the same turn.
+    /// The carrier arrived at the thumbnail: reveal it, then remove the carrier in the same turn.
     private func landed(token: Int) {
         guard token == landingToken else { return }
+        runPendingReveal()
+        carrier.cancel()
+    }
+
+    /// The carrier arrived at the editor. It covers the canvas until the editor is opaque and has drawn this
+    /// capture, for up to about 1 s, so there is no frame without the screenshot.
+    private func landedOnEditor(token: Int, attempt: Int) {
+        guard token == landingToken, carrier.isActive else { return }
+        runPendingReveal()
+        if attempt >= 50 || windowRouter?.editorShows(sessionID: activeScreenshotSession?.id) == true {
+            carrier.cancel()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { [weak self] in
+            MainActor.assumeIsolated { self?.landedOnEditor(token: token, attempt: attempt + 1) }
+        }
+    }
+
+    private func runPendingReveal() {
         let reveal = pendingReveal
         pendingReveal = nil
         reveal?()
-        carrier.cancel()
     }
 
     /// Ends the current carrier at once. Whatever it was carrying appears at its end state, with no

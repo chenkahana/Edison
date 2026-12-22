@@ -220,18 +220,22 @@ final class WindowRouter {
     }
 
     /// Where the editor draws an image of `imageSize` at its default zoom, in global screen space, or nil until
-    /// the editor has laid out. The canvas reports its viewport in its hosting view's space
-    /// (`EditorCanvasFrame`), which stays valid when the next capture has another shape.
+    /// the editor has laid out.
     func editorCanvasScreenRect(imageSize: CGSize) -> CGRect? {
         guard let editorWindow = resolveEditorWindow(),
-              let contentView = editorWindow.contentView,
-              let canvas = EditorCanvasFrame.current else { return nil }
+              let canvas = EditorCanvas.view, canvas.window === editorWindow, !canvas.bounds.isEmpty else { return nil }
         let fitted = CaptureCarrierGeometry.editorFittedRect(
             imageSize: imageSize,
-            canvasSize: canvas.size,
+            canvasSize: canvas.bounds.size,
             padding: HubTheme.Space.x3
-        ).offsetBy(dx: canvas.minX, dy: canvas.minY)
-        return editorWindow.convertToScreen(contentView.convert(fitted, to: nil))
+        )
+        return editorWindow.convertToScreen(canvas.convert(fitted, to: nil))
+    }
+
+    /// Whether the editor is opaque and its canvas has drawn this session.
+    func editorShows(sessionID: UUID?) -> Bool {
+        guard let sessionID, let editorWindow = resolveEditorWindow() else { return false }
+        return editorWindow.alphaValue >= 1 && EditorCanvas.drawnSessionID == sessionID
     }
 
     /// Editor close: a 0.15 s opacity fade, then the window is removed and reset for the next open.

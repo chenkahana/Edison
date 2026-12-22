@@ -193,6 +193,14 @@ struct CaptureCarrierGeometryTests {
         #expect(near(rect, CGRect(x: 12, y: 12, width: 1752, height: 1314)))
     }
 
+    @Test("A target that straddles two displays, or sits on the other one, fades instead of travelling")
+    func straddlingTargetFades() {
+        let left = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+        #expect(CaptureCarrierPlan.canTravel(to: CGRect(x: 400, y: 200, width: 900, height: 600), on: left))
+        #expect(!CaptureCarrierPlan.canTravel(to: CGRect(x: 1500, y: 200, width: 900, height: 600), on: left))
+        #expect(!CaptureCarrierPlan.canTravel(to: CGRect(x: 2000, y: 200, width: 900, height: 600), on: left))
+    }
+
     @Test("Canvas-to-window offset places the fitted rect in window space")
     func canvasRectToWindow() {
         let canvasRect = CGRect(x: 12, y: 58, width: 876, height: 584)

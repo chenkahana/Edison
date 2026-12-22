@@ -85,6 +85,7 @@ final class CaptureCarrier {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
+        panel.animationBehavior = .none // no system fade when it is removed
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.sharingType = .none
@@ -266,12 +267,12 @@ final class CaptureCarrier {
 }
 
 // MARK: - Editor canvas target
-//
-// The editor canvas reports its frame (SwiftUI global space, relative to its hosting view) so the carrier
-// can travel to the fitted image rectangle. `WindowRouter` converts it to screen space.
 
+/// The editor's canvas, so the carrier can travel to the image it draws. An AppKit view and not a SwiftUI
+/// frame: SwiftUI's global space counts the title bar here, which landed the carrier that much too low.
 @MainActor
-enum EditorCanvasFrame {
-    /// The most recent canvas frame, in the editor's hosting-view space. Nil until the editor has laid out.
-    static var current: CGRect?
+enum EditorCanvas {
+    static weak var view: NSView?
+    /// The session whose image the canvas last drew.
+    static var drawnSessionID: UUID?
 }

@@ -443,6 +443,33 @@ struct CarrierFlowSmokeTests {
         withExtendedLifetime(router) {}
     }
 
+    @Test("The editor fades in before the landing, and the screenshot stays until the editor has drawn it")
+    func editorOverlapsCarrier() async throws {
+        let screen = try #require(NSScreen.main)
+        let displayID = try #require(Self.displayID(of: screen))
+        let (router, window) = makeEditorRouter()
+        EditorCanvas.view = window.contentView
+        EditorCanvas.drawnSessionID = nil
+        defer {
+            EditorCanvas.drawnSessionID = nil
+            window.close()
+        }
+        let coordinator = makeCoordinator(recorder: Recorder(), reduceMotion: false, router: router)
+        let rect = CGRect(x: screen.frame.minX + 100, y: screen.frame.minY + 100, width: 300, height: 200)
+        let session = session(on: displayID, rect: rect)
+        coordinator.openEditor(for: session, from: .selection)
+        await waitUntil({ window.alphaValue == 1 }, timeoutSeconds: 3)
+        #expect(window.alphaValue == 1)
+        try await Task.sleep(for: .milliseconds(300)) // past the landing
+        #expect(coordinator.carrier.isActive, "the screenshot left before the editor drew it")
+
+        EditorCanvas.drawnSessionID = session.id
+        await waitUntil({ !coordinator.carrier.isActive }, timeoutSeconds: 3)
+        #expect(!coordinator.carrier.isActive)
+        #expect(CaptureCarrierPlan.editorRevealDelay < CaptureCarrierPlan.travelDuration)
+        withExtendedLifetime(router) {} // the coordinator holds it weakly
+    }
+
     @Test("A carrier on its way to an editor that closes never reveals it")
     func closeDropsEditorCarrier() async throws {
         let screen = try #require(NSScreen.main)

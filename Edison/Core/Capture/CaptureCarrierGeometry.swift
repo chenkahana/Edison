@@ -138,14 +138,20 @@ enum CaptureCarrierPlan {
         return .carrier
     }
 
+    /// The carrier draws on one display. A target that straddles two, or sits on another, gets a fade.
+    static func canTravel(to target: CGRect, on displayFrame: CGRect) -> Bool {
+        displayFrame.contains(target)
+    }
+
     /// Carrier lift and travel durations (spec: lift 0.12 s, emphasis travel 0.28 s).
     static let liftDuration: TimeInterval = 0.12
     static let travelDuration: TimeInterval = 0.28
 
     /// Opacity-only fade for the Reduce Motion flow and for fallbacks.
     static let fadeInDuration: TimeInterval = 0.2
-    /// The editor's chrome fades in over the last part of the travel.
+    /// The editor fades in over the last part of the travel, so it is there when the carrier lands.
     static let chromeFadeDuration: TimeInterval = 0.12
+    static let editorRevealDelay: TimeInterval = travelDuration - chromeFadeDuration
     /// Permission and failure HUD fade in and out, instead of cutting.
     static let messageHUDFadeDuration: TimeInterval = 0.15
     /// Editor close.

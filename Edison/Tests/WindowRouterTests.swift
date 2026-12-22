@@ -1,6 +1,7 @@
 import Foundation
 #if canImport(AppKit)
 import AppKit
+import SwiftUI
 #endif
 
 #if canImport(Testing)
@@ -159,22 +160,44 @@ struct WindowRouterTests {
     }
 
     @MainActor
-    @Test("The carrier target is the fitted image, not the canvas viewport")
+    @Test("The carrier target is the image the real editor draws, not the viewport and not off by the title bar")
     func canvasTargetIsFittedImage() throws {
         let router = makeRouter()
-        let window = makeEditorWindow()
-        let oldCanvas = EditorCanvasFrame.current
-        EditorCanvasFrame.current = CGRect(x: 0, y: 0, width: 900, height: 700)
-        defer {
-            EditorCanvasFrame.current = oldCanvas
-            window.close()
-        }
+        let appState = AppState(enableRuntimeServices: false)
+        let session = ScreenshotSession(draft: ScreenshotDraft(
+            baseImageData: makeTestImageData(size: NSSize(width: 600, height: 400)), fileNameHint: "target"
+        ))
+        appState.captureCoordinator.activeScreenshotSession = session
+        let controller = NSHostingController(rootView: EditorWindowView().environmentObject(appState))
+        controller.sizingOptions = []
+        let window = NSWindow(contentViewController: controller)
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 1000, height: 680))
+        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        window.orderFrontRegardless()
+        defer { window.close() }
         router.registerEditorWindow(window)
         window.identifier = nil
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
 
-        let target = try #require(router.editorCanvasScreenRect(imageSize: CGSize(width: 600, height: 400)))
-        #expect(abs(target.width - 876) < 0.01)
-        #expect(abs(target.height - 584) < 0.01)
+        let target = try #require(router.editorCanvasScreenRect(imageSize: session.canvasSize))
+        #expect(abs(target.width / target.height - 1.5) < 0.01)
+
+        // Find the test image (solid blue) in the rendered editor; its rows and columns must match the target.
+        let content = try #require(window.contentView)
+        let rep = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsHigh) / content.bounds.height
+        let local = content.convert(window.convertFromScreen(target), from: nil)
+        func isImage(_ x: CGFloat, _ y: CGFloat) -> Bool {
+            guard let c = rep.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB) else { return false }
+            return c.blueComponent > 0.8 && c.redComponent < 0.4
+        }
+        let top = content.isFlipped ? local.minY : content.bounds.height - local.maxY
+        #expect(isImage(local.midX, top + 4) && !isImage(local.midX, top - 4))
+        #expect(isImage(local.midX, top + local.height - 4) && !isImage(local.midX, top + local.height + 4))
+        #expect(isImage(local.minX + 4, top + local.height / 2) && !isImage(local.minX - 4, top + local.height / 2))
     }
 
     @MainActor

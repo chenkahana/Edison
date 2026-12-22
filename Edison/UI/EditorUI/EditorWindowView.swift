@@ -413,6 +413,7 @@ private struct EditorSessionView: View {
                             .resizable()
                             .interpolation(.high)
                             .frame(width: transform.displayRect.width, height: transform.displayRect.height)
+                            .background(EditorCanvasDrawReporter(sessionID: session.id))
                             .position(x: transform.displayRect.midX, y: transform.displayRect.midY)
                             .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
                     }
@@ -452,7 +453,7 @@ private struct EditorSessionView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: HubTheme.Radius.card, style: .continuous))
             .simultaneousGesture(magnifyGesture)
-            .background(EditorCanvasFrameReporter())
+            .background(EditorCanvasProbe())
         }
     }
 
@@ -1190,17 +1191,36 @@ private extension ScreenshotResizeHandle {
     }
 }
 
-/// Publishes the canvas frame to `EditorCanvasFrame` (CK-247), so the capture carrier can travel to the
-/// fitted image rectangle. Reports in global SwiftUI space; `WindowRouter.editorCanvasScreenRect` converts it.
-private struct EditorCanvasFrameReporter: View {
-    var body: some View {
-        GeometryReader { proxy in
-            Color.clear
-                .onAppear { EditorCanvasFrame.current = proxy.frame(in: .global) }
-                .onChange(of: proxy.frame(in: .global)) { _, frame in
-                    EditorCanvasFrame.current = frame
-                }
+/// Fills the canvas and registers itself as `EditorCanvas.view` (CK-247). Flipped, like the canvas.
+private struct EditorCanvasProbe: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ProbeView() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class ProbeView: NSView {
+        override var isFlipped: Bool { true }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { EditorCanvas.view = self }
         }
+    }
+}
+
+/// Sits behind the canvas image and records the session when AppKit draws it. The two are drawn in the same
+/// display pass, so the capture carrier can leave once this has run.
+private struct EditorCanvasDrawReporter: NSViewRepresentable {
+    let sessionID: UUID
+
+    func makeNSView(context: Context) -> DrawView { DrawView() }
+
+    func updateNSView(_ view: DrawView, context: Context) {
+        guard view.sessionID != sessionID else { return }
+        view.sessionID = sessionID
+        view.needsDisplay = true
+    }
+
+    final class DrawView: NSView {
+        var sessionID: UUID?
+        override func draw(_ dirtyRect: NSRect) { EditorCanvas.drawnSessionID = sessionID }
     }
 }
 
