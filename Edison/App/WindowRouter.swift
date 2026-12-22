@@ -26,6 +26,8 @@ import AppKit
 final class WindowRouter {
     private weak var hubWindow: NSWindow?
     private weak var storedEditorWindow: NSWindow?
+    /// The open editor's canvas, and the session it last drew.
+    var editorCanvas: () -> (view: NSView?, drawnSessionID: UUID?) = { (EditorCanvas.view, EditorCanvas.drawnSessionID) }
     /// Bumped whenever the editor is opened or revealed, so a close fade that a reopen overtakes does not hide it.
     private var editorFadeGeneration = 0
     private weak var settingsWindow: NSWindow?
@@ -223,7 +225,7 @@ final class WindowRouter {
     /// the editor has laid out.
     func editorCanvasScreenRect(imageSize: CGSize) -> CGRect? {
         guard let editorWindow = resolveEditorWindow(),
-              let canvas = EditorCanvas.view, canvas.window === editorWindow, !canvas.bounds.isEmpty else { return nil }
+              let canvas = editorCanvas().view, canvas.window === editorWindow, !canvas.bounds.isEmpty else { return nil }
         let fitted = CaptureCarrierGeometry.editorFittedRect(
             imageSize: imageSize,
             canvasSize: canvas.bounds.size,
@@ -235,7 +237,7 @@ final class WindowRouter {
     /// Whether the editor is opaque and its canvas has drawn this session.
     func editorShows(sessionID: UUID?) -> Bool {
         guard let sessionID, let editorWindow = resolveEditorWindow() else { return false }
-        return editorWindow.alphaValue >= 1 && EditorCanvas.drawnSessionID == sessionID
+        return editorWindow.alphaValue >= 1 && editorCanvas().drawnSessionID == sessionID
     }
 
     /// Editor close: a 0.15 s opacity fade, then the window is removed and reset for the next open.

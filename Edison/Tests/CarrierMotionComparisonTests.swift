@@ -448,23 +448,23 @@ struct CarrierFlowSmokeTests {
         let screen = try #require(NSScreen.main)
         let displayID = try #require(Self.displayID(of: screen))
         let (router, window) = makeEditorRouter()
-        EditorCanvas.view = window.contentView
-        EditorCanvas.drawnSessionID = nil
-        defer {
-            EditorCanvas.drawnSessionID = nil
-            window.close()
-        }
+        // Its own canvas: editors that other suites open replace the shared one.
+        var drawnSessionID: UUID?
+        router.editorCanvas = { (window.contentView, drawnSessionID) }
+        defer { window.close() }
         let coordinator = makeCoordinator(recorder: Recorder(), reduceMotion: false, router: router)
+        // Only drawing may end the wait here: a busy runner can use up the real limit before this test looks.
+        coordinator.editorDrawTurns = .max
         let rect = CGRect(x: screen.frame.minX + 100, y: screen.frame.minY + 100, width: 300, height: 200)
         let session = session(on: displayID, rect: rect)
         coordinator.openEditor(for: session, from: .selection)
         await waitUntil({ window.alphaValue == 1 }, timeoutSeconds: 3)
         #expect(window.alphaValue == 1)
-        // Past the landing, in main-actor turns: a stalled runner must not use up the carrier's 50-turn limit.
+        // Past the landing.
         await waitUntil({ !coordinator.carrier.isActive }, timeoutSeconds: 0.3)
         #expect(coordinator.carrier.isActive, "the screenshot left before the editor drew it")
 
-        EditorCanvas.drawnSessionID = session.id
+        drawnSessionID = session.id
         await waitUntil({ !coordinator.carrier.isActive }, timeoutSeconds: 3)
         #expect(!coordinator.carrier.isActive)
         #expect(CaptureCarrierPlan.editorRevealDelay < CaptureCarrierPlan.travelDuration)

@@ -100,6 +100,9 @@ final class CaptureCoordinator: ObservableObject {
     /// Reads the system setting when a motion starts, so a change in System Settings applies to the next capture.
     var reduceMotion: () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
+    /// How many 0.02 s turns a landed carrier waits for the editor to draw the capture.
+    var editorDrawTurns = 50
+
     /// Called when the user asks for Screen Recording access: prompts and opens the System Settings pane.
     var requestScreenRecordingAccess: () -> Void
 
@@ -434,7 +437,7 @@ final class CaptureCoordinator: ObservableObject {
     private func landedOnEditor(token: Int, attempt: Int) {
         guard token == landingToken, carrier.isActive else { return }
         runPendingReveal()
-        if attempt >= 50 || windowRouter?.editorShows(sessionID: activeScreenshotSession?.id) == true {
+        if attempt >= editorDrawTurns || windowRouter?.editorShows(sessionID: activeScreenshotSession?.id) == true {
             carrier.cancel()
             return
         }
