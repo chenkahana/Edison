@@ -431,6 +431,7 @@ private struct EditorSessionView: View {
                             .resizable()
                             .interpolation(.high)
                             .frame(width: transform.displayRect.width, height: transform.displayRect.height)
+                            .background(EditorCanvasDrawReporter(sessionID: session.id))
                             .position(x: transform.displayRect.midX, y: transform.displayRect.midY)
                             .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
                     }
@@ -470,6 +471,7 @@ private struct EditorSessionView: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: HubTheme.Radius.card, style: .continuous))
             .simultaneousGesture(magnifyGesture)
+            .background(EditorCanvasProbe())
         }
     }
 
@@ -1157,7 +1159,7 @@ private struct EditorWindowAccessor: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSView {
-        let view = NSView(frame: .zero)
+        let view = EditorWindowHoldView(frame: .zero)
         context.coordinator.attach(to: view)
         return view
     }
@@ -1204,6 +1206,57 @@ private extension ScreenshotResizeHandle {
         case .bottomLeading: return .bottomLeft
         case .bottomTrailing: return .bottomRight
         case .arrowStart, .arrowEnd: return nil
+        }
+    }
+}
+
+/// Fills the canvas and registers itself as `EditorCanvas.view` (CK-247). Flipped, like the canvas.
+private struct EditorCanvasProbe: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { ProbeView() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class ProbeView: NSView {
+        override var isFlipped: Bool { true }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { EditorCanvas.view = self }
+        }
+    }
+}
+
+/// Sits behind the canvas image and records the session when AppKit draws it. The two are drawn in the same
+/// display pass, so the capture carrier can leave once this has run.
+private struct EditorCanvasDrawReporter: NSViewRepresentable {
+    let sessionID: UUID
+
+    func makeNSView(context: Context) -> DrawView { DrawView() }
+
+    func updateNSView(_ view: DrawView, context: Context) {
+        guard view.sessionID != sessionID else { return }
+        view.sessionID = sessionID
+        view.needsDisplay = true
+    }
+
+    final class DrawView: NSView {
+        var sessionID: UUID?
+        override func draw(_ dirtyRect: NSRect) { EditorCanvas.drawnSessionID = sessionID }
+    }
+}
+
+/// Set by `WindowRouter.openEditor(startingHidden: true)` until `revealEditor`. While set, the editor's window
+/// is made transparent the moment this view joins it, which is before the window is ordered front (CK-247).
+@MainActor
+enum EditorWindowHold {
+    static var holdsHidden = false
+}
+
+/// The accessor's view. It runs `viewDidMoveToWindow` synchronously while the window is being assembled, so a
+/// held editor never gets a visible frame before its carrier lands.
+private final class EditorWindowHoldView: NSView {
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if EditorWindowHold.holdsHidden {
+            window?.alphaValue = 0
         }
     }
 }

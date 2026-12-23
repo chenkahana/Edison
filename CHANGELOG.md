@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.5.0 — unreleased
+
+### Capture
+- A screenshot now travels from where you captured it to its thumbnail, and from there into the editor. With Reduce Motion on, it fades instead.
+- The editor fades out when it closes, and capture messages fade in and out.
+
 ## 2.4.0 — 2026-12-22
 
 ### Settings

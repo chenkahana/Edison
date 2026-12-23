@@ -17,7 +17,7 @@ final class MessageHUD {
         guard let screen = screen ?? Self.screenUnderPointer() ?? NSScreen.main else { return }
 
         let hosting = NSHostingView(
-            rootView: HubMessageBanner(message: message, actions: actions, dismiss: { [weak self] in self?.close() })
+            rootView: HubMessageBanner(message: message, actions: actions, dismiss: { [weak self] in self?.fadeOutAndClose() })
         )
         let fittingSize = hosting.fittingSize
         let frame = NSRect(
@@ -35,11 +35,18 @@ final class MessageHUD {
         panel.hasShadow = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
         panel.contentView = hosting
+        // Fades in rather than cutting (CK-247): the permission and failure messages are opacity-only.
+        panel.alphaValue = 0
         panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = CaptureCarrierPlan.messageHUDFadeDuration
+            panel.animator().alphaValue = 1
+        }
         self.panel = panel
         scheduleDismiss()
     }
 
+    /// Removes the banner at once. Used when a new message replaces this one.
     func close() {
         dismissTimer?.invalidate()
         dismissTimer = nil
@@ -47,10 +54,26 @@ final class MessageHUD {
         panel = nil
     }
 
+    /// Fades the banner out, then removes it. A message shown during the fade is left alone.
+    func fadeOutAndClose() {
+        guard let panel else { return }
+        dismissTimer?.invalidate()
+        dismissTimer = nil
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = CaptureCarrierPlan.messageHUDFadeDuration
+            panel.animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.panel === panel else { return }
+                self.close()
+            }
+        }
+    }
+
     private func scheduleDismiss() {
         dismissTimer?.invalidate()
         dismissTimer = Timer.scheduledTimer(withTimeInterval: Self.lifetime, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.close() }
+            MainActor.assumeIsolated { self?.fadeOutAndClose() }
         }
     }
 
