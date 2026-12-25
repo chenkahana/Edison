@@ -93,6 +93,17 @@ jobs:
             -archivePath "$RUNNER_TEMP/Edison.xcarchive" \
             CODE_SIGNING_ALLOWED=NO
           test -x "$RUNNER_TEMP/Edison.xcarchive/Products/Applications/Edison - Clipboard Manager.app/Contents/MacOS/Edison - Clipboard Manager"
+          # Require a real boolean in the built app, not just in the source plist.
+          python3 - "$RUNNER_TEMP/Edison.xcarchive/Products/Applications/Edison - Clipboard Manager.app/Contents/Info.plist" <<'PYPLIST'
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], 'rb') as plist:
+              value = plistlib.load(plist).get('ITSAppUsesNonExemptEncryption')
+          if value is not False:
+              raise SystemExit(f'Expected boolean false for ITSAppUsesNonExemptEncryption; got {value!r}')
+          print('Archived Edison App Store Info.plist: ITSAppUsesNonExemptEncryption is boolean false')
+          PYPLIST
           # The App Store build must not contain Sparkle: App Store Connect rejects its unsandboxed helpers.
           test ! -e "$RUNNER_TEMP/Edison.xcarchive/Products/Applications/Edison - Clipboard Manager.app/Contents/Frameworks/Sparkle.framework"
           test "$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$RUNNER_TEMP/Edison.xcarchive/Info.plist")" = "2.0"
