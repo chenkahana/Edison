@@ -424,9 +424,10 @@ private struct EditorSessionView: View {
                 padding: HubTheme.Space.x3
             )
 
+            let redactsBase = displayedSnapshot.annotations.contains { $0.kind == .redact }
             ScrollView([.horizontal, .vertical], showsIndicators: transform.isScrollable) {
                 ZStack(alignment: .topLeading) {
-                    if let image = basePreviewImage() {
+                    if !redactsBase, let image = basePreviewImage() {
                         Image(nsImage: image)
                             .resizable()
                             .interpolation(.high)
@@ -436,7 +437,12 @@ private struct EditorSessionView: View {
                             .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
                     }
 
-                    annotationCanvas(transform: transform)
+                    if redactsBase {
+                        annotationCanvas(transform: transform, compositesBase: true)
+                            .background(EditorCanvasDrawReporter(sessionID: session.id))
+                    } else {
+                        annotationCanvas(transform: transform, compositesBase: false)
+                    }
 
                     if let selected = currentSelection, textDraft?.editingID != selected.id {
                         selectionOverlay(for: selected, transform: transform)
@@ -486,7 +492,7 @@ private struct EditorSessionView: View {
     }
 
     /// Draws annotations with the same renderer used for export.
-    private func annotationCanvas(transform: EditorViewportTransform) -> some View {
+    private func annotationCanvas(transform: EditorViewportTransform, compositesBase: Bool) -> some View {
         let visible = transform.visibleImageRect
         let displayRect = transform.displayRect
         let hiddenID = textDraft?.editingID
@@ -502,6 +508,11 @@ private struct EditorSessionView: View {
                 cgContext.scaleBy(x: scaleX, y: -scaleY)
                 cgContext.translateBy(x: -visible.minX, y: -visible.minY)
                 cgContext.clip(to: visible)
+                if compositesBase, let base = session.baseCGImage {
+                    // Both must be on the same surface for the redaction to replace base alpha.
+                    cgContext.interpolationQuality = .high
+                    cgContext.draw(base, in: CGRect(origin: .zero, size: session.canvasSize))
+                }
                 session.drawAnnotations(annotations, in: cgContext, displayScale: scaleX)
             }
         }

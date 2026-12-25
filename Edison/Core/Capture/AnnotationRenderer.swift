@@ -63,10 +63,18 @@ enum ScreenshotAnnotationRenderer {
         pixelatedSource: (Double) -> CGImage?
     ) {
         if annotation.kind == .redact {
-            guard let pixelated = pixelatedSource(annotation.blurRadius) else { return }
+            context.setShouldAntialias(false)
             context.clip(to: annotation.rect.standardized)
-            context.interpolationQuality = .none
-            context.draw(pixelated, in: CGRect(origin: .zero, size: canvasSize))
+            if let pixelated = pixelatedSource(annotation.blurRadius) {
+                // Replace the base pixels, including alpha. Source-over would show the original through.
+                context.setBlendMode(.copy)
+                context.interpolationQuality = .none
+                context.draw(pixelated, in: CGRect(origin: .zero, size: canvasSize))
+            } else {
+                // Fail closed if Core Image couldn't render the pixelated source.
+                context.setFillColor(CGColor(gray: 0, alpha: 1))
+                context.fill(annotation.rect.standardized)
+            }
             return
         }
 
