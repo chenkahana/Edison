@@ -9,21 +9,31 @@ import Testing
 struct ClipboardMonitorTests {
     private final class Harness {
         let pasteboard = NSPasteboard.withUniqueName()
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("EdisonMonitorTests-\(UUID().uuidString)", isDirectory: true)
+        let directory: URL
+        let representations: ClipboardRepresentationStore
         let monitor: ClipboardMonitor
         let coordinator: ClipboardCoordinator
         var items: [ClipboardItem] = []
 
-        @MainActor init() {
-            let representations = ClipboardRepresentationStore(directoryURL: directory)
+        static func temporaryDirectory() -> URL {
+            FileManager.default.temporaryDirectory
+                .appendingPathComponent("EdisonMonitorTests-\(UUID().uuidString)", isDirectory: true)
+        }
+
+        @MainActor init(directory: URL? = nil, onItemProcessed: ((ClipboardItem) -> Void)? = nil) {
+            let root = directory ?? Self.temporaryDirectory()
+            self.directory = root
+            representations = ClipboardRepresentationStore(
+                directoryURL: root.appendingPathComponent("representations", isDirectory: true)
+            )
             monitor = ClipboardMonitor(
                 pasteboard: pasteboard,
                 representationStore: representations,
-                sourceApplicationProvider: { nil }
+                sourceApplicationProvider: { nil },
+                onItemProcessed: onItemProcessed
             )
             coordinator = ClipboardCoordinator(
-                historyStore: HistoryStore(storageDirectory: directory),
+                historyStore: HistoryStore(storageDirectory: root.appendingPathComponent("history", isDirectory: true)),
                 clipboardMonitor: monitor,
                 representationStore: representations,
                 pasteboard: pasteboard
@@ -216,50 +226,88 @@ struct ClipboardMonitorTests {
         #expect(harness.items.map(\.payload) == [.text("after")])
     }
 
-    /// The main thread is held until the copy's files are on disk, so its result is still waiting when the history is
-    /// paused.
+    private final class ProcessedItemProbe {
+        private let ready = DispatchSemaphore(value: 0)
+        private let lock = NSLock()
+        private var items: [ClipboardItem] = []
+
+        func record(_ item: ClipboardItem) {
+            lock.withLock { items.append(item) }
+            ready.signal()
+        }
+
+        func next() -> ClipboardItem? {
+            guard ready.wait(timeout: .now() + .seconds(30)) == .success else { return nil }
+            return lock.withLock { items.removeFirst() }
+        }
+    }
+
     @Test("A copy still being processed when the history is paused is dropped with its files", arguments: [true, false])
     func pausedDuringProcessing(resumes: Bool) async throws {
-        let harness = Harness()
+        let directory = Harness.temporaryDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let processed = ProcessedItemProbe()
+        let harness = Harness(directory: directory, onItemProcessed: processed.record)
         harness.coordinator.startMonitor()
-        func files(in directory: URL) -> Set<URL> {
-            Set((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
-        }
-        func richTextFiles() -> Set<URL> { files(in: harness.directory).filter { !$0.hasDirectoryPath } }
-        // Other suites save images at the same time; only this test's are 37 pixels wide.
-        let earlierImages = files(in: ImageStore.imagesDirectoryURL)
-        func imageFiles() -> Set<URL> {
-            files(in: ImageStore.imagesDirectoryURL).subtracting(earlierImages).filter {
-                (try? Data(contentsOf: $0)).flatMap(NSBitmapImageRep.init(data:))?.pixelsWide == 37
-            }
-        }
-        func hold(until isReady: () -> Bool) {
-            let deadline = Date.now.addingTimeInterval(30)
-            while !isReady(), Date.now < deadline { usleep(5_000) }
+
+        func runQueuedDelivery() async {
+            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+            harness.representations.waitUntilIdle()
         }
 
+        func pauseAndRunQueuedDelivery() async {
+            harness.monitor.isPaused = true
+            if resumes { harness.monitor.isPaused = false }
+            await runQueuedDelivery()
+            #expect(harness.coordinator.historyItems.isEmpty)
+            // For the non-resuming case, resume only after the stale delivery has run while paused.
+            harness.monitor.isPaused = false
+        }
+
+        let html = Data("<b>secret</b>".utf8)
+        let rich = NSPasteboardItem()
+        try #require(rich.setData(html, forType: .html))
+        try #require(rich.setData(Data("secret".utf8), forType: .string))
         harness.pasteboard.clearContents()
-        harness.pasteboard.setData(Data("{\\rtf1 secret}".utf8), forType: .rtf)
-        harness.pasteboard.setString("secret", forType: .string)
+        try #require(harness.pasteboard.writeObjects([rich]))
         harness.monitor.checkForChanges()
-        hold { !richTextFiles().isEmpty }
-        #expect(!richTextFiles().isEmpty)
-        harness.monitor.isPaused = true
-        if resumes { harness.monitor.isPaused = false }
+        // This synchronous wait holds main until the worker has saved its files and enqueued delivery.
+        let text = try #require(processed.next(), "Rich text worker did not queue delivery")
+        let sidecars = try #require(text.textRepresentations?.storedRepresentations)
+        let sidecar = try #require(sidecars.first { $0.typeIdentifier == NSPasteboard.PasteboardType.html.rawValue })
+        #expect(try harness.representations.load(sidecar) == html)
+        await pauseAndRunQueuedDelivery()
+        let representationsDirectory = directory.appendingPathComponent("representations", isDirectory: true)
+        for sidecar in sidecars {
+            #expect(!FileManager.default.fileExists(atPath: representationsDirectory.appendingPathComponent(sidecar.relativePath).path))
+        }
 
-        harness.monitor.isPaused = false
+        let png = try imageData(.png)
         harness.pasteboard.clearContents()
-        harness.pasteboard.setData(try imageData(.png, width: 37), forType: .png)
+        try #require(harness.pasteboard.setData(png, forType: .png))
         harness.monitor.checkForChanges()
-        hold { imageFiles().count == 2 }
-        #expect(imageFiles().count == 2)
-        harness.monitor.isPaused = true
-        if resumes { harness.monitor.isPaused = false }
+        let item = try #require(processed.next(), "Image worker did not queue delivery")
+        guard case let .image(image) = item.payload else {
+            Issue.record("Expected the worker to produce an image")
+            return
+        }
+        defer {
+            ImageStore.delete(relativePath: image.imagePath)
+            ImageStore.delete(relativePath: image.thumbnailPath)
+        }
+        // The payload names this capture's files directly. Thumbnail dimensions need not match the original.
+        #expect(try ImageStore.load(relativePath: image.imagePath) == png)
+        #expect(NSBitmapImageRep(data: try ImageStore.load(relativePath: image.thumbnailPath)) != nil)
+        await pauseAndRunQueuedDelivery()
+        for path in [image.imagePath, image.thumbnailPath] {
+            #expect(!FileManager.default.fileExists(atPath: ImageStore.imagesDirectoryURL.appendingPathComponent(path).path))
+        }
 
-        try await Task.sleep(for: .seconds(1.5))
-        #expect(harness.coordinator.historyItems.isEmpty)
-        #expect(richTextFiles().isEmpty)
-        #expect(imageFiles().isEmpty)
+        harness.copy("after")
+        harness.monitor.checkForChanges()
+        _ = try #require(processed.next(), "Post-resume worker did not queue delivery")
+        await runQueuedDelivery()
+        #expect(harness.coordinator.historyItems.map(\.payload) == [.text("after")])
     }
 
     @Test("A pause is remembered, and Restore Defaults doesn't end it")
