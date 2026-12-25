@@ -23,7 +23,7 @@ A group starts when the one before it is done. Any test that fails sends its gro
 | 5 | Image size and speed | #167 #171 #175 #193 | One image pipeline, off the main thread | ☑ | ☑ | ☑ |
 | 6 | Hub and pasting | #180 #183 #184 #188 #189 | Keyboard, focus and paste target | ☑ | ☑ | ☑ |
 | 7 | Search | #176 #177 | One text-matching rule | ☑ | ☑ | ☑ |
-| 8 | App and release | #181 #185 #186 | Launch, sandbox access and entitlements | ☐ | ☐ | ☐ |
+| 8 | App and release | #181 #185 #186 | Launch, sandbox access and entitlements | ☑ | ☐ | ☐ |
 
 Groups 1 to 4 and #180 and #181 hold every launch blocker, so they matter most if time runs short.
 
@@ -146,3 +146,16 @@ Groups 1 to 4 and #180 and #181 hold every launch blocker, so they matter most i
 | #177 | Compare topics with hyphens and spaces treated as the same. |
 
 **Tests:** café and שָׁלוֹם found without marks, and the reverse; the match highlighted; a hyphenated topic and a two-word topic both found from their menu entry.
+
+---
+
+## Group 8: App and release
+
+| Issue | Design |
+|---|---|
+| #181 | At launch, before history is opened, look for a running copy of Edison. If there is one, open its Hub and quit. The copy that started first stays. |
+| #181 | "Quit & Reopen" starts the new copy while the old one is closing. It leaves a short-lived note, and the new copy then waits for the old one to finish saving instead of quitting. Debug builds skip the check. |
+| #185 | Save a read-only security-scoped bookmark with each file. If the file can't be read from its stored location, use the bookmark for paste, Share, Export, Quick Look, Show in Finder and dragging. A moved file is found the same way. Items added before this version have no bookmark and stay as they are. |
+| #186 | Turn off `RUNTIME_EXCEPTION_DEBUGGING_TOOL` in all four configurations. |
+
+**Tests:** which copy stays; bookmarks saved, decoded and used after a file moves. In the signed app: open two copies, use Quit & Reopen, read a file after a relaunch, and list the entitlements.
