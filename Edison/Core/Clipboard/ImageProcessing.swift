@@ -1,69 +1,79 @@
 import AppKit
 import Foundation
+import ImageIO
 import OSLog
 
 enum ImageProcessing {
+    static let thumbnailPixelSize = 200
+
+    /// Saves an image at its original size, plus a small copy for previews.
     nonisolated static func prepareImagePayload(from input: Data, id: UUID = UUID()) -> ClipboardImageData? {
-        guard let image = NSImage(data: input) else { return nil }
+        autoreleasepool {
+            guard let source = CGImageSourceCreateWithData(input as CFData, nil),
+                  let index = largestImageIndex(in: source),
+                  let original = originalPNG(input, source: source, index: index),
+                  let thumbnail = scaledImage(source, index: index, maxPixelSize: thumbnailPixelSize),
+                  let thumbnailData = pngData(thumbnail) else { return nil }
 
-        let optimized = image.resized(maxDimension: 2200)
-        guard let optimizedData = optimized.pngData() else { return nil }
-
-        let thumbnail = optimized.resized(maxDimension: 200)
-        guard let thumbnailData = thumbnail.pngData() else { return nil }
-
-        do {
-            let imagePath = try ImageStore.save(imageData: optimizedData, id: id)
-            let thumbnailPath = try ImageStore.saveThumbnail(data: thumbnailData, id: id)
-            return ClipboardImageData(imagePath: imagePath, thumbnailPath: thumbnailPath)
-        } catch {
-            Log.store.error("ImageProcessing: failed to save image – \(error.localizedDescription)")
-            return nil
+            do {
+                let imagePath = try ImageStore.save(imageData: original, id: id)
+                let thumbnailPath = try ImageStore.saveThumbnail(data: thumbnailData, id: id)
+                return ClipboardImageData(imagePath: imagePath, thumbnailPath: thumbnailPath)
+            } catch {
+                Log.store.error("ImageProcessing: failed to save image – \(error.localizedDescription)")
+                return nil
+            }
         }
     }
-}
 
-extension NSImage {
-    /// Scales so the longest side is at most `maxDimension` pixels (not points: `lockFocus` draws at the screen's
-    /// backing scale, which stored a 2880x1800 capture as 4400x2750 on a Retina Mac).
-    nonisolated func resized(maxDimension: CGFloat) -> NSImage {
-        let pixels = pixelSize
-        let longest = max(pixels.width, pixels.height)
-        guard longest > maxDimension, longest > 0 else { return self }
-
-        let ratio = maxDimension / longest
-        let width = max(1, Int((pixels.width * ratio).rounded())), height = max(1, Int((pixels.height * ratio).rounded()))
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8, samplesPerPixel: 4,
-            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
-        ), let context = NSGraphicsContext(bitmapImageRep: rep) else { return self }
-        rep.size = NSSize(width: width, height: height)
-
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        context.imageInterpolation = .high
-        draw(in: NSRect(x: 0, y: 0, width: width, height: height), from: .zero, operation: .copy, fraction: 1)
-        NSGraphicsContext.restoreGraphicsState()
-
-        let output = NSImage(size: rep.size)
-        output.addRepresentation(rep)
-        return output
-    }
-
-    /// The image's size in pixels: its largest representation, or its size in points when it has none.
-    nonisolated var pixelSize: NSSize {
-        let reps = representations.filter { $0.pixelsWide > 0 && $0.pixelsHigh > 0 }
-        guard let best = reps.max(by: { $0.pixelsWide * $0.pixelsHigh < $1.pixelsWide * $1.pixelsHigh }) else { return size }
-        return NSSize(width: best.pixelsWide, height: best.pixelsHigh)
-    }
-
-    nonisolated func pngData() -> Data? {
-        guard
-            let tiffData = tiffRepresentation,
-            let rep = NSBitmapImageRep(data: tiffData)
-        else {
-            return nil
-        }
+    /// PNG data that pastes at `pointSize`; without one, a point is a pixel.
+    nonisolated static func pngData(_ image: CGImage, pointSize: CGSize? = nil) -> Data? {
+        let rep = NSBitmapImageRep(cgImage: image)
+        if let pointSize { rep.size = pointSize }
         return rep.representation(using: .png, properties: [:])
+    }
+
+    /// The input itself when it is already a PNG, so it pastes back byte for byte.
+    nonisolated private static func originalPNG(_ input: Data, source: CGImageSource, index: Int) -> Data? {
+        if CGImageSourceGetType(source) as String? == "public.png" { return input }
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else { return nil }
+
+        // PNG readers ignore a camera's rotation tag, so a rotated photo has to be stored upright.
+        let isRotated = (properties[kCGImagePropertyOrientation] as? Int ?? 1) != 1
+        let image = isRotated
+            ? scaledImage(source, index: index, maxPixelSize: Int(max(pixelSize(properties).width, pixelSize(properties).height)))
+            : CGImageSourceCreateImageAtIndex(source, index, nil)
+        guard let image else { return nil }
+        let pointsPerPixel = (properties[kCGImagePropertyDPIWidth] as? Double).flatMap { $0 > 0 ? 72 / $0 : nil } ?? 1
+        return pngData(image, pointSize: CGSize(
+            width: Double(image.width) * pointsPerPixel,
+            height: Double(image.height) * pointsPerPixel
+        ))
+    }
+
+    /// A TIFF can hold the same picture at 1× and 2×.
+    nonisolated private static func largestImageIndex(in source: CGImageSource) -> Int? {
+        let areas = (0..<CGImageSourceGetCount(source)).map { index -> CGFloat in
+            let size = pixelSize(CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] ?? [:])
+            return size.width * size.height
+        }
+        guard let largest = areas.max(), largest > 0 else { return nil }
+        return areas.firstIndex(of: largest)
+    }
+
+    nonisolated private static func pixelSize(_ properties: [CFString: Any]) -> CGSize {
+        CGSize(
+            width: properties[kCGImagePropertyPixelWidth] as? Int ?? 0,
+            height: properties[kCGImagePropertyPixelHeight] as? Int ?? 0
+        )
+    }
+
+    /// Never larger than the original.
+    nonisolated private static func scaledImage(_ source: CGImageSource, index: Int, maxPixelSize: Int) -> CGImage? {
+        CGImageSourceCreateThumbnailAtIndex(source, index, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+        ] as CFDictionary)
     }
 }

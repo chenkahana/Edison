@@ -110,7 +110,7 @@ final class CaptureEngine {
         // capture after it closes: live content (video, tooltips, hover highlights) can change
         // between "selection finished" and "capture ran," so the two used to disagree.
         if let displayID, let frozenFrame,
-           let data = croppedPNG(frozenFrame, globalRect: standardized, displayID: displayID) {
+           let data = await croppedPNG(frozenFrame, globalRect: standardized, displayID: displayID) {
             return .success(data: data, displayID: displayID, rect: standardized)
         }
 
@@ -151,7 +151,7 @@ final class CaptureEngine {
             configuration.scalesToFit = false
             configuration.showsCursor = false
 
-            let image = try await Self.captureImage(filter: filter, configuration: configuration)
+            let image = try await Self.captureImage(filter: filter, configuration: configuration, pointSize: frame.size)
             return .success(data: image, displayID: displayID(containing: frame.mid), rect: frame)
         } catch {
             Log.capture.error("Window capture failed – \(error.localizedDescription)")
@@ -178,7 +178,7 @@ final class CaptureEngine {
             configuration.scalesToFit = false
             configuration.showsCursor = false
 
-            let image = try await Self.captureImage(filter: filter, configuration: configuration)
+            let image = try await Self.captureImage(filter: filter, configuration: configuration, pointSize: display.frame.size)
             return .success(data: image, displayID: displayID, rect: flippedGlobalRect(display.frame))
         } catch {
             Log.capture.error("Display capture failed – \(error.localizedDescription)")
@@ -214,7 +214,7 @@ final class CaptureEngine {
         configuration.scalesToFit = false
         configuration.showsCursor = false
 
-        return try await Self.captureImage(filter: filter, configuration: configuration)
+        return try await Self.captureImage(filter: filter, configuration: configuration, pointSize: rect.size)
     }
 
     private func pointPixelScale(for rect: CGRect) -> CGFloat {
@@ -232,12 +232,16 @@ final class CaptureEngine {
     /// Crops `globalRect` (Cocoa bottom-left points, as produced by the selection) out of a
     /// display's frozen frame and encodes it as PNG. `nil` on any failure, so the caller can fall
     /// back to a fresh capture.
-    private func croppedPNG(_ frame: CGImage, globalRect: CGRect, displayID: CGDirectDisplayID) -> Data? {
+    private func croppedPNG(_ frame: CGImage, globalRect: CGRect, displayID: CGDirectDisplayID) async -> Data? {
         guard let displayFrame = Self.displayFrame(of: displayID) else { return nil }
 
         let pixelRect = CaptureGeometry.pixelRect(of: globalRect, inDisplayFrame: displayFrame, imageWidth: frame.width)
         guard let cropped = frame.cropping(to: pixelRect) else { return nil }
-        return NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:])
+        let scale = CGFloat(frame.width) / max(displayFrame.width, 1)
+        let pointSize = CGSize(width: CGFloat(cropped.width) / scale, height: CGFloat(cropped.height) / scale)
+        return await Task.detached(priority: .userInitiated) {
+            ImageProcessing.pngData(cropped, pointSize: pointSize)
+        }.value
     }
 
     private static func displayFrame(of displayID: CGDirectDisplayID) -> CGRect? {
@@ -267,7 +271,11 @@ final class CaptureEngine {
         return CGDirectDisplayID(number.uint32Value)
     }
 
-    private static func captureImage(filter: SCContentFilter, configuration: SCStreamConfiguration) async throws -> Data {
+    private static func captureImage(
+        filter: SCContentFilter,
+        configuration: SCStreamConfiguration,
+        pointSize: CGSize
+    ) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, error in
                 if let error {
@@ -278,7 +286,7 @@ final class CaptureEngine {
                     continuation.resume(throwing: CocoaError(.fileReadUnknown))
                     return
                 }
-                guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                guard let data = ImageProcessing.pngData(image, pointSize: pointSize) else {
                     continuation.resume(throwing: CocoaError(.fileWriteUnknown))
                     return
                 }

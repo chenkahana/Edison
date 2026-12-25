@@ -889,13 +889,15 @@ final class ScreenshotSession: ObservableObject, Identifiable {
     }
 
     func renderedPNGData() throws -> Data {
+        // Nothing was drawn or cropped, so the capture is already the result.
+        if currentSnapshot == .empty, draft.baseImageData.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
+            return draft.baseImageData
+        }
         guard let cgImage = renderedCGImage() else {
             throw CocoaError(.fileWriteUnknown)
         }
-        let rep = NSBitmapImageRep(cgImage: cgImage)
         // Keep the point size so Retina captures paste at their on-screen size.
-        rep.size = visibleImageRect.standardized.size
-        guard let data = rep.representation(using: .png, properties: [:]) else {
+        guard let data = ImageProcessing.pngData(cgImage, pointSize: visibleImageRect.standardized.size) else {
             throw CocoaError(.fileWriteUnknown)
         }
         return data

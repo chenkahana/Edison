@@ -23,6 +23,11 @@ enum OnDeviceImageAnalyzer {
     static let nearDuplicateDistance: Float = 0.35
 
     static func analyze(imageURL: URL) -> Result? {
+        // Swift's background threads don't promptly release what Vision leaves behind.
+        autoreleasepool { analyzeImage(at: imageURL) }
+    }
+
+    private static func analyzeImage(at imageURL: URL) -> Result? {
         guard let image = downscaledImage(at: imageURL, maximumPixelSize: maximumPixelSize) else { return nil }
 
         let text = VNRecognizeTextRequest()
