@@ -16,7 +16,7 @@ A group starts when the one before it is done. Any test that fails sends its gro
 
 | # | Group | Issues | Why together | Plan | Build | Test |
 |---|---|---|---|---|---|---|
-| 1 | Recording what you copy | #159 #160 #161 #169 #178 #182 #191 #192 | One rewrite of how `ClipboardMonitor` reads a change | ☐ | ☐ | ☐ |
+| 1 | Recording what you copy | #159 #160 #161 #169 #178 #182 #191 #192 | One rewrite of how `ClipboardMonitor` reads a change | ☑ | ☐ | ☐ |
 | 2 | Keeping history intact | #162 #166 #168 #170 | One item lifecycle in `ClipboardCoordinator` | ☐ | ☐ | ☐ |
 | 3 | Capture sessions | #157 #172 #173 #174 #194 | Overlay lifetime and screen coordinates in `CaptureEngine` | ☐ | ☐ | ☐ |
 | 4 | Editor safety | #158 #164 #165 | Unsaved work and redaction | ☐ | ☐ | ☐ |
@@ -37,3 +37,27 @@ Groups 1 to 4 and #180 and #181 hold every launch blocker, so they matter most i
 ## Overlap to resolve
 
 #196 also changes `ClipboardCoordinator` and `AppState`. Whichever merges second needs a merge from `main`.
+
+---
+
+## Group 1: Recording what you copy
+
+**Reading a change is split in two.** A short read stage takes the bytes off the clipboard on its own queue. A second serial queue does the slow part (resizing, saving files). Items still arrive in the order they were copied.
+
+| Issue | Design |
+|---|---|
+| #178 | Once the bytes are read and the change count still matches, the copy is safe. Nothing after that may drop it. |
+| #191 | If a change has nothing readable yet, keep it pending and look again on the next checks, for about 5 seconds. The source app is remembered from the first look. |
+| #159 | A file URL wins over text. Exception: if the first item also holds an image (screenshot tools do this), the image wins, as today. |
+| #160 | One history item holds every copied file, in a new optional `otherFileURLs` field. Older versions ignore it and show the first file. Paste, Share and Show in Finder use all files. Export is offered only for a single file. |
+| #161 | Read PNG, TIFF, JPEG, HEIC, GIF, WebP or BMP, whichever the item has. |
+| #161 | Edison's own captures are skipped by marking the clipboard change as seen straight after writing it. This replaces the payload matching, which never matched an image. |
+| #182 | Before Edison overwrites the clipboard, it finishes reading any copy it hasn't recorded yet. |
+| #169 | Resuming marks the current clipboard as seen. A pause also survives a relaunch; the dimmed menu-bar icon and the Hub's pill show it. |
+| #192 | Stored text is made native UTF-8 when it is read, off the main thread. Comparing two items checks length first, then bytes in place, with no copies. |
+
+**Privacy:** the concealed, transient and auto-generated markers are checked before reading and again after, in case an app adds the marker late.
+
+**Not covered:** animated GIFs are stored as a still image. Dragging a multi-file card out gives the first file.
+
+**Tests:** each row above on a private pasteboard; several files with old and new JSON; late writes; a second copy made during a slow image; text comparison for equal, different and look-alike (é in two forms) strings.
