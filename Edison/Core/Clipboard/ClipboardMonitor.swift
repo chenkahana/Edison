@@ -15,9 +15,13 @@ final class ClipboardMonitor {
     var isPaused = false {
         didSet {
             guard isPaused != oldValue else { return }
+            pauseGeneration += 1
             markCurrentChangeObserved()
         }
     }
+    /// Goes up on every pause and resume. A copy still being read or processed across one is dropped, even if the
+    /// history was resumed in the meantime. Main thread only.
+    private var pauseGeneration = 0
     private var lastChangeCount: Int
     /// A change whose content hasn't been read yet. An app clears the clipboard before it writes, and only the clear
     /// raises the change count, so a check in between finds nothing and has to look at the same change again.
@@ -74,6 +78,7 @@ final class ClipboardMonitor {
         self.lastChangeCount = pasteboard.changeCount
     }
 
+    /// Calls `onNewItem` on the main thread.
     func start(onNewItem: @escaping (ClipboardItem) -> Void) {
         self.onNewItem = onNewItem
         timer?.invalidate()
@@ -141,11 +146,12 @@ final class ClipboardMonitor {
         pendingChange = change
 
         let pasteboard = self.pasteboard
+        let generation = pauseGeneration
         readQueue.async { [weak self] in
             guard let self else { return }
             let result = self.read(from: pasteboard, expectedChangeCount: change.changeCount)
             if case let .content(content) = result {
-                self.process(content, sourceApplication: change.sourceApplication)
+                self.process(content, sourceApplication: change.sourceApplication, generation: generation)
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.pendingChange?.changeCount == change.changeCount else { return }
@@ -196,13 +202,22 @@ final class ClipboardMonitor {
         return (pasteboard.readObjects(forClasses: [NSURL.self], options: nil)?.first as? URL).map { .files([$0]) }
     }
 
-    private func process(_ content: CopiedContent, sourceApplication: ClipboardSourceApplication?) {
+    private func process(_ content: CopiedContent, sourceApplication: ClipboardSourceApplication?, generation: Int) {
         processingQueue.async { [weak self] in
             guard let item = self?.makeClipboardItem(from: content, sourceApplication: sourceApplication) else { return }
             DispatchQueue.main.async {
-                self?.onNewItem?(item)
+                guard let self else { return }
+                if generation == self.pauseGeneration { self.onNewItem?(item) } else { self.deleteFiles(of: item) }
             }
         }
+    }
+
+    private func deleteFiles(of item: ClipboardItem) {
+        if case let .image(image) = item.payload {
+            ImageStore.delete(relativePath: image.imagePath)
+            ImageStore.delete(relativePath: image.thumbnailPath)
+        }
+        representationStore.delete(item.textRepresentations)
     }
 
     private func makeClipboardItem(

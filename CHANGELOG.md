@@ -14,6 +14,7 @@
 - Pressing the capture shortcut again no longer stacks a second selection, and Esc always closes it.
 - Capture Previous Area captures the right place on every display.
 - A capture no longer includes the thumbnail of the one before it.
+- On a 5K display, Edison freezes for much less time after a capture.
 - Unsaved edits are kept in history when you quit or open another capture, including text you're still typing.
 - Pixelating a transparent image hides everything under it.
 

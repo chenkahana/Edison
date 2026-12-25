@@ -70,9 +70,8 @@ final class ClipboardCoordinator: ObservableObject {
     // No cycle possible.
     func startMonitor() {
         clipboardMonitor.start { [weak self] newItem in
-            Task { @MainActor in
-                self?.addToHistory(newItem)
-            }
+            // Not a new task: the history could be paused before it runs.
+            MainActor.assumeIsolated { self?.addToHistory(newItem) }
         }
     }
 

@@ -51,6 +51,7 @@ final class CaptureThumbnail {
         panel.level = .floating
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none // no system fade when it closes: the next capture would show it
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
