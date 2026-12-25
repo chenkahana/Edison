@@ -9,6 +9,8 @@ final class ClipboardMonitor {
     private let pasteboard: NSPasteboard
     private let representationStore: ClipboardRepresentationStore
     private let sourceApplicationProvider: () -> ClipboardSourceApplication?
+    /// Observes materialized items on the processing queue, after delivery to main has been enqueued.
+    private let onItemProcessed: ((ClipboardItem) -> Void)?
     private var timer: Timer?
     /// While paused, clipboard changes are acknowledged but never stored, so resuming
     /// does not retroactively capture what was copied in the meantime.
@@ -60,10 +62,12 @@ final class ClipboardMonitor {
     init(
         pasteboard: NSPasteboard = .general,
         representationStore: ClipboardRepresentationStore = .shared,
-        sourceApplicationProvider: (() -> ClipboardSourceApplication?)? = nil
+        sourceApplicationProvider: (() -> ClipboardSourceApplication?)? = nil,
+        onItemProcessed: ((ClipboardItem) -> Void)? = nil
     ) {
         self.pasteboard = pasteboard
         self.representationStore = representationStore
+        self.onItemProcessed = onItemProcessed
         self.sourceApplicationProvider = sourceApplicationProvider ?? {
             guard let application = NSWorkspace.shared.frontmostApplication,
                   let bundleIdentifier = application.bundleIdentifier else {
@@ -209,6 +213,7 @@ final class ClipboardMonitor {
                 guard let self else { return }
                 if generation == self.pauseGeneration { self.onNewItem?(item) } else { self.deleteFiles(of: item) }
             }
+            self?.onItemProcessed?(item)
         }
     }
 
