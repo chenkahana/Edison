@@ -21,8 +21,8 @@ A group starts when the one before it is done. Any test that fails sends its gro
 | 3 | Capture sessions | #157 #172 #173 #174 #194 | Overlay lifetime and screen coordinates in `CaptureEngine` | ☑ | ☑ | ☑ |
 | 4 | Editor safety | #158 #164 #165 | Unsaved work and redaction | ☑ | ☑ | ☑ |
 | 5 | Image size and speed | #167 #171 #175 #193 | One image pipeline, off the main thread | ☑ | ☑ | ☑ |
-| 6 | Hub and pasting | #180 #183 #184 #188 #189 | Keyboard, focus and paste target | ☐ | ☐ | ☐ |
-| 7 | Search | #176 #177 | One text-matching rule | ☐ | ☐ | ☐ |
+| 6 | Hub and pasting | #180 #183 #184 #188 #189 | Keyboard, focus and paste target | ☑ | ☐ | ☐ |
+| 7 | Search | #176 #177 | One text-matching rule | ☑ | ☐ | ☐ |
 | 8 | App and release | #181 #185 #186 | Launch, sandbox access and entitlements | ☐ | ☐ | ☐ |
 
 Groups 1 to 4 and #180 and #181 hold every launch blocker, so they matter most if time runs short.
@@ -121,3 +121,28 @@ Groups 1 to 4 and #180 and #181 hold every launch blocker, so they matter most i
 **Limit:** saving an annotated screenshot still encodes on the main thread, because it happens on an explicit Save or Copy that needs the result at once.
 
 **Tests:** a 5120×2880 PNG comes back byte for byte; a TIFF with 1× and 2× versions keeps the larger one; a rotated photo is stored upright; point size survives; an unedited capture isn't encoded again; preview size.
+
+---
+
+## Group 6: Hub and pasting
+
+| Issue | Design |
+|---|---|
+| #180 | Without Accessibility access, close the Hub before showing "press ⌘V", so the keys reach the user's app. Let the message wrap instead of cutting it off. |
+| #183 | With ⌘ held, match the letter the layout types *with ⌘*. Hebrew and Russian layouts give Latin letters there. Applies to the Hub and the editor. |
+| #184 | If the editor or Settings is in front, paste into it. If nothing there accepts a paste, say the text was copied. |
+| #188 | After the selected item disappears, select the one that took its place, or the last one. Changing the search or a filter still selects the newest. |
+| #189 | Pick the display when the Hub opens. While it is open it stays on its display. |
+
+**Tests:** event order without access; key routing with Hebrew and Russian characters; which app a paste goes to; the next selection at the start, middle and end. The two-display case needs two real displays, so it is checked by reading only.
+
+---
+
+## Group 7: Search
+
+| Issue | Design |
+|---|---|
+| #176 | Ignore accents and Hebrew vowel marks as well as case, everywhere search compares text. Highlighting uses the same rule. |
+| #177 | Compare topics with hyphens and spaces treated as the same. |
+
+**Tests:** café and שָׁלוֹם found without marks, and the reverse; the match highlighted; a hyphenated topic and a two-word topic both found from their menu entry.
