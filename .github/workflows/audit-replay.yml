@@ -1,0 +1,64 @@
+name: Audit replay
+# Throwaway branch: replays the launch audit's failures on published builds and on #204. Publishes nothing.
+on:
+  push:
+    branches: [test/audit-replay]
+permissions:
+  contents: read
+jobs:
+  replay:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: edited-5k, w: 5120, h: 2880, hidpi: 0}
+          - {name: memory, w: 2880, h: 1800, hidpi: 1}
+          - {name: recovery-pause, w: 2880, h: 1800, hidpi: 1}
+          - {name: functional, w: 2880, h: 1800, hidpi: 1}
+    name: ${{ matrix.name }}
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      KIND: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the builds
+        run: |
+          mkdir -p ~/builds/head
+          for v in 2.5.0 2.6.0 2.6.3; do gh release download v$v -p Edison.dmg -O ~/builds/$v.dmg; done
+          shasum -a 256 ~/builds/*.dmg
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          echo "head app code: $(git rev-parse HEAD:Edison) VisionService: $(git rev-parse HEAD:VisionService)"
+          xcodebuild build -project Edison.xcodeproj -scheme Edison -destination platform=macOS -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/dd" -quiet CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+          ditto "$RUNNER_TEMP/dd/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/builds/head/Edison - Clipboard Manager.app"
+      - name: Set up this runner
+        run: bash replay/setup.sh ${{ matrix.w }} ${{ matrix.h }} ${{ matrix.hidpi }}
+      - name: Replay
+        run: |
+          run() { bash ~/t/app.sh $V; bash ~/t/$1.sh 2>&1 | grep -v Terminated; }
+          export V R AN
+          {
+          case $KIND in
+            edited-5k) for R in 1 2 3; do for V in 2.5.0 2.6.0 2.6.3 head; do run five; done; done ;;
+            memory) for R in 1 2; do for AN in on off; do for V in 2.5.0 2.6.3 head; do run memory; done; done; done ;;
+            recovery-pause) for V in 2.5.0 2.6.3 head; do R=1; run recovery; for R in 1 2 3; do run pause; done; done ;;
+            functional) for V in 2.5.0 2.6.3 head; do bash ~/t/app.sh $V
+              for n in $(grep -o '^p[0-9]*()' ~/t/proof.sh | tr -d '()' | grep -v 'p175\|p194'); do
+                (cd ~/t; . ./lib.sh; . ./proof.sh; $n) 2>&1 | grep -v Terminated | sed "s/^/$V /"; done; done ;;
+          esac
+          } 2>&1 | tee ~/t/results.txt
+          echo "crash reports: $(ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -ci edison)" | tee -a ~/t/results.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: replay-${{ matrix.name }}
+          path: |
+            ~/t/*.txt
+            ~/t/*.log
+            ~/t/*.png
+          retention-days: 30
