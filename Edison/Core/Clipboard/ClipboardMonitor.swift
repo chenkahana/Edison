@@ -242,7 +242,8 @@ final class ClipboardMonitor {
                 ClipboardItem(
                     sourceApplication: sourceApplication,
                     payload: .fileURL($0),
-                    otherFileURLs: urls.count > 1 ? Array(urls.dropFirst()) : nil
+                    otherFileURLs: urls.count > 1 ? Array(urls.dropFirst()) : nil,
+                    fileBookmarks: FileBookmarks.make(for: urls)
                 )
             }
         }

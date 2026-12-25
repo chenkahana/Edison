@@ -31,7 +31,8 @@ never stored, so they are never analysed either. Turn it off in Settings › Int
 
 - Items that password managers and other apps mark as concealed or transient on the pasteboard.
 - Anything you copy while clipboard history is paused (menu bar › Pause Clipboard History).
-- Copies of file contents: for a copied file, Edison stores only its location.
+- Copies of file contents: for a copied file, Edison stores only its location and a bookmark, which macOS needs to let
+  Edison read the file again after a restart.
 
 ## What Edison does not do
 

@@ -17,6 +17,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let updater = Updater()
     #endif
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        #if !DEBUG
+        SingleInstance.ensure()
+        #endif
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
         TemporaryFiles.purgeAll()

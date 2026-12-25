@@ -634,8 +634,8 @@ struct HubView: View {
                 return nil
             }
             return url
-        case let .fileURL(url):
-            return url
+        case .fileURL:
+            return FileBookmarks.readableURLs(for: item).first
         }
     }
 }

@@ -202,7 +202,7 @@ final class ClipboardCoordinator: ObservableObject {
                 wroteToPasteboard = false
             }
         case .fileURL:
-            wroteToPasteboard = pasteboard.writeObjects(item.fileURLs.map { $0 as NSURL })
+            wroteToPasteboard = pasteboard.writeObjects(FileBookmarks.readableURLs(for: item).map { $0 as NSURL })
         }
 
         if wroteToPasteboard {
@@ -338,8 +338,8 @@ final class ClipboardCoordinator: ObservableObject {
                 }
                 return nil
             }
-        case let .fileURL(url):
-            provider = NSItemProvider(object: url as NSURL)
+        case .fileURL:
+            provider = NSItemProvider(object: FileBookmarks.readableURLs(for: item)[0] as NSURL)
         }
         ClipboardItemDrag.attach(itemID: item.id, to: provider)
         return provider

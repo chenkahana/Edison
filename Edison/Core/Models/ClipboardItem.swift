@@ -109,6 +109,8 @@ struct ClipboardItem: Codable, Identifiable, Hashable {
     let textRepresentations: ClipboardTextRepresentations?
     /// The rest of a copy of several files; `payload` holds the first. Older versions ignore it and show that one.
     let otherFileURLs: [URL]?
+    /// Keeps access to the files after a relaunch. See `FileBookmarks`.
+    let fileBookmarks: [Data]?
     /// Labels and tags derived on this Mac; never part of what pastes. Nil until processed.
     var intelligence: ClipboardIntelligence?
 
@@ -120,6 +122,7 @@ struct ClipboardItem: Codable, Identifiable, Hashable {
         payload: ClipboardPayload,
         textRepresentations: ClipboardTextRepresentations? = nil,
         otherFileURLs: [URL]? = nil,
+        fileBookmarks: [Data]? = nil,
         intelligence: ClipboardIntelligence? = nil
     ) {
         self.id = id
@@ -129,6 +132,7 @@ struct ClipboardItem: Codable, Identifiable, Hashable {
         self.payload = payload
         self.textRepresentations = textRepresentations
         self.otherFileURLs = otherFileURLs
+        self.fileBookmarks = fileBookmarks
         self.intelligence = intelligence
     }
 }

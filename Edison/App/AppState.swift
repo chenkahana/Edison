@@ -50,7 +50,7 @@ final class AppState: ObservableObject {
             guard case .fileURL(let stored) = item.payload, item.otherFileURLs == nil else { return false }
             return stored.standardizedFileURL.path == url.path
         }) { return .duplicate }
-        let item = ClipboardItem(payload: .fileURL(url))
+        let item = ClipboardItem(payload: .fileURL(url), fileBookmarks: FileBookmarks.make(for: [url]))
         clipboardCoordinator.addToHistory(item)
         return historyItems.contains(where: { $0.id == item.id }) ? .added : .rejected
     }
@@ -789,7 +789,7 @@ final class AppState: ObservableObject {
             NSWorkspace.shared.open(url)
         } else if case .fileURL = item.payload {
             dismissHub()
-            NSWorkspace.shared.activateFileViewerSelecting(item.fileURLs)
+            NSWorkspace.shared.activateFileViewerSelecting(FileBookmarks.readableURLs(for: item))
         } else if case .image = item.payload {
             editImageItem(itemID: itemID)
         }
@@ -1053,7 +1053,8 @@ final class AppState: ObservableObject {
         case let .image(image):
             let data = try ImageStore.load(relativePath: image.imagePath)
             return (.data(data), "\(baseName).png", .png)
-        case let .fileURL(url):
+        case .fileURL:
+            let url = FileBookmarks.readableURLs(for: item)[0]
             let filename = url.lastPathComponent.isEmpty ? baseName : url.lastPathComponent
             let contentType = UTType(filenameExtension: url.pathExtension) ?? .data
             return (.file(url), filename, contentType)
@@ -1095,7 +1096,7 @@ final class AppState: ObservableObject {
             try data.write(to: url, options: .atomic)
             return [url]
         case .fileURL:
-            return item.fileURLs
+            return FileBookmarks.readableURLs(for: item)
         }
     }
 
