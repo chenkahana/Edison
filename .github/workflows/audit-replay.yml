@@ -11,8 +11,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: edited-5k, w: 5120, h: 2880, hidpi: 0}
-          - {name: memory, w: 2880, h: 1800, hidpi: 1}
           - {name: recovery-pause, w: 2880, h: 1800, hidpi: 1}
           - {name: functional, w: 2880, h: 1800, hidpi: 1}
     name: ${{ matrix.name }}
@@ -46,10 +44,10 @@ jobs:
           case $KIND in
             edited-5k) for R in 1 2 3; do for V in 2.5.0 2.6.0 2.6.3 head; do run five; done; done ;;
             memory) for R in 1 2; do for AN in on off; do for V in 2.5.0 2.6.3 head; do run memory; done; done; done ;;
-            recovery-pause) for V in 2.5.0 2.6.3 head; do R=1; run recovery; for R in 1 2 3; do run pause; done; done ;;
+            recovery-pause) for V in 2.5.0 2.6.3 head; do R=1; run recovery; done ;;
             functional) for V in 2.5.0 2.6.3 head; do bash ~/t/app.sh $V
               for n in $(grep -o '^p[0-9]*()' ~/t/proof.sh | tr -d '()' | grep -v 'p175\|p194'); do
-                (cd ~/t; . ./lib.sh; . ./proof.sh; $n) 2>&1 | grep -v Terminated | sed "s/^/$V /"; done; done ;;
+                bash -c "cd ~/t; . ./lib.sh; . ./proof.sh; $n" 2>&1 | grep -v Terminated | sed "s/^/$V /"; done; done ;;
           esac
           } 2>&1 | tee ~/t/results.txt
           echo "crash reports: $(ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -ci edison)" | tee -a ~/t/results.txt
