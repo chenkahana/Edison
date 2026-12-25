@@ -1070,11 +1070,7 @@ final class AppState: ObservableObject {
             case let .data(data):
                 try data.write(to: url, options: .atomic)
             case let .file(sourceURL):
-                // The save panel has already confirmed replacing an existing file.
-                if FileManager.default.fileExists(atPath: url.path) {
-                    try FileManager.default.removeItem(at: url)
-                }
-                try FileManager.default.copyItem(at: sourceURL, to: url)
+                try FileExport.copyReplacingItem(at: url, from: sourceURL)
             }
         } catch {
             present(error: error, title: "Export Failed")
