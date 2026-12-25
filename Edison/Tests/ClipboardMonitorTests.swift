@@ -216,6 +216,52 @@ struct ClipboardMonitorTests {
         #expect(harness.items.map(\.payload) == [.text("after")])
     }
 
+    /// The main thread is held until the copy's files are on disk, so its result is still waiting when the history is
+    /// paused.
+    @Test("A copy still being processed when the history is paused is dropped with its files", arguments: [true, false])
+    func pausedDuringProcessing(resumes: Bool) async throws {
+        let harness = Harness()
+        harness.coordinator.startMonitor()
+        func files(in directory: URL) -> Set<URL> {
+            Set((try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [])
+        }
+        func richTextFiles() -> Set<URL> { files(in: harness.directory).filter { !$0.hasDirectoryPath } }
+        // Other suites save images at the same time; only this test's are 37 pixels wide.
+        let earlierImages = files(in: ImageStore.imagesDirectoryURL)
+        func imageFiles() -> Set<URL> {
+            files(in: ImageStore.imagesDirectoryURL).subtracting(earlierImages).filter {
+                (try? Data(contentsOf: $0)).flatMap(NSBitmapImageRep.init(data:))?.pixelsWide == 37
+            }
+        }
+        func hold(until isReady: () -> Bool) {
+            let deadline = Date.now.addingTimeInterval(30)
+            while !isReady(), Date.now < deadline { usleep(5_000) }
+        }
+
+        harness.pasteboard.clearContents()
+        harness.pasteboard.setData(Data("{\\rtf1 secret}".utf8), forType: .rtf)
+        harness.pasteboard.setString("secret", forType: .string)
+        harness.monitor.checkForChanges()
+        hold { !richTextFiles().isEmpty }
+        #expect(!richTextFiles().isEmpty)
+        harness.monitor.isPaused = true
+        if resumes { harness.monitor.isPaused = false }
+
+        harness.monitor.isPaused = false
+        harness.pasteboard.clearContents()
+        harness.pasteboard.setData(try imageData(.png, width: 37), forType: .png)
+        harness.monitor.checkForChanges()
+        hold { imageFiles().count == 2 }
+        #expect(imageFiles().count == 2)
+        harness.monitor.isPaused = true
+        if resumes { harness.monitor.isPaused = false }
+
+        try await Task.sleep(for: .seconds(1.5))
+        #expect(harness.coordinator.historyItems.isEmpty)
+        #expect(richTextFiles().isEmpty)
+        #expect(imageFiles().isEmpty)
+    }
+
     @Test("A pause is remembered, and Restore Defaults doesn't end it")
     func pauseIsRemembered() {
         let (suiteName, defaults) = makeTestDefaults(label: "ClipboardMonitor.Pause")
