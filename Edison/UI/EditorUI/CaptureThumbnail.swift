@@ -108,11 +108,15 @@ final class CaptureThumbnail {
         return frame
     }
 
-    func close() {
+    /// Returns whether a thumbnail was open.
+    @discardableResult
+    func close() -> Bool {
         dismissTimer?.invalidate()
         dismissTimer = nil
-        panel?.orderOut(nil)
-        panel = nil
+        guard let panel else { return false }
+        panel.orderOut(nil)
+        self.panel = nil
+        return true
     }
 
     private func scheduleDismiss() {
@@ -131,7 +135,11 @@ final class CaptureThumbnail {
             panel.animator().setFrame(target, display: true)
             panel.animator().alphaValue = 0
         } completionHandler: {
-            MainActor.assumeIsolated { self.close() }
+            MainActor.assumeIsolated {
+                // A newer capture may have replaced it while it slid out.
+                guard self.panel === panel else { return }
+                self.close()
+            }
         }
     }
 }

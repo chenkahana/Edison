@@ -328,6 +328,7 @@ final class AppState: ObservableObject {
                 }
             )
         }
+        captureCoordinator.thumbnailClose = { [weak self] in self?.captureThumbnail.close() ?? false }
         captureCoordinator.thumbnailReveal = { [weak self] frame in
             self?.captureThumbnail.reveal(atGlobalFrame: frame)
         }

@@ -336,6 +336,29 @@ struct CaptureTests {
         #expect(drag.rect == CGRect(x: 130, y: 120, width: 140, height: 80))
     }
 
+    @Test("Screen Recording's top-left frames convert to AppKit's, on displays above, below and beside the main one")
+    func flippedFrames() {
+        func flipped(_ rect: CGRect) -> CGRect { CaptureGeometry.flipped(rect, primaryDisplayHeight: 900) }
+        #expect(flipped(CGRect(x: 0, y: 0, width: 1440, height: 900)) == CGRect(x: 0, y: 0, width: 1440, height: 900))
+        // A window just under the menu bar is near the top, which AppKit counts from the bottom.
+        #expect(flipped(CGRect(x: 10, y: 30, width: 200, height: 100)) == CGRect(x: 10, y: 770, width: 200, height: 100))
+        #expect(flipped(CGRect(x: 0, y: -1080, width: 1920, height: 1080)) == CGRect(x: 0, y: 900, width: 1920, height: 1080))
+        #expect(flipped(CGRect(x: -1920, y: 900, width: 1920, height: 1080)) == CGRect(x: -1920, y: -1080, width: 1920, height: 1080))
+        let rect = CGRect(x: 5, y: 6, width: 7, height: 8)
+        #expect(flipped(flipped(rect)) == rect)
+    }
+
+    @Test("Previous Area follows its display when it moves, and keeps only the part that still fits")
+    func previousAreaFollowsDisplay() {
+        let area = CGRect(x: 100, y: 50, width: 300, height: 200)
+        func rect(in frame: CGRect) -> CGRect? { CaptureGeometry.globalRect(ofArea: area, inDisplayFrame: frame) }
+        #expect(rect(in: CGRect(x: 0, y: 0, width: 1440, height: 900)) == area)
+        #expect(rect(in: CGRect(x: -1920, y: 200, width: 1920, height: 1080))
+            == CGRect(x: -1820, y: 250, width: 300, height: 200))
+        #expect(rect(in: CGRect(x: 0, y: 0, width: 200, height: 900)) == CGRect(x: 100, y: 50, width: 100, height: 200))
+        #expect(rect(in: CGRect(x: 0, y: 0, width: 80, height: 900)) == nil)
+    }
+
     @Test("Area crops scale to the frozen frame's pixels, on Retina and on displays left of the main one")
     func areaCropPixelRect() {
         let retina = CGRect(x: 1920, y: 180, width: 1440, height: 900)

@@ -70,6 +70,9 @@ final class CaptureCoordinator: ObservableObject {
     var thumbnailHold: (ScreenshotSession, Data, CGDirectDisplayID?) -> Void = { _, _, _ in }
     /// Reveals the held thumbnail. A non-nil frame moves it first. AppState wires this to `CaptureThumbnail.reveal`.
     var thumbnailReveal: (CGRect?) -> Void = { _ in }
+    /// Closes the thumbnail and says whether there was one. AppState wires this to `CaptureThumbnail.close`.
+    var thumbnailClose: () -> Bool = { false }
+    private var isClearingScreen = false
 
     /// Shows the floating thumbnail for a capture that went to history instead of the editor. The last
     /// argument asks for the opacity-only fade (Reduce Motion or a fallback) rather than a carrier landing.
@@ -191,8 +194,15 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     func startCapture(_ request: CaptureRequest) async {
+        guard !isClearingScreen, !captureEngine.focusOpenSelection() else { return }
         // A new capture during travel ends the old carrier at its end state; the new one starts over.
         interruptCarrier()
+        if thumbnailClose() {
+            // The closed thumbnail stays in the screen's pixels until the next redraw.
+            isClearingScreen = true
+            try? await Task.sleep(for: .milliseconds(60))
+            isClearingScreen = false
+        }
         screenRecordingAccessGranted = CGPreflightScreenCaptureAccess()
         let result = await captureEngine.capture(request, settings: currentSettings())
         await handleCaptureResult(result)
