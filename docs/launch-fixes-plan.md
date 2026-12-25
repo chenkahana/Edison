@@ -19,7 +19,7 @@ A group starts when the one before it is done. Any test that fails sends its gro
 | 1 | Recording what you copy | #159 #160 #161 #169 #178 #182 #191 #192 | One rewrite of how `ClipboardMonitor` reads a change | ☑ | ☑ | ☑ |
 | 2 | Keeping history intact | #162 #166 #168 #170 | One item lifecycle in `ClipboardCoordinator` | ☑ | ☑ | ☑ |
 | 3 | Capture sessions | #157 #172 #173 #174 #194 | Overlay lifetime and screen coordinates in `CaptureEngine` | ☑ | ☑ | ☑ |
-| 4 | Editor safety | #158 #164 #165 | Unsaved work and redaction | ☐ | ☐ | ☐ |
+| 4 | Editor safety | #158 #164 #165 | Unsaved work and redaction | ☑ | ☐ | ☐ |
 | 5 | Image size and speed | #167 #171 #175 #193 | One image pipeline, off the main thread | ☐ | ☐ | ☐ |
 | 6 | Hub and pasting | #180 #183 #184 #188 #189 | Keyboard, focus and paste target | ☐ | ☐ | ☐ |
 | 7 | Search | #176 #177 | One text-matching rule | ☐ | ☐ | ☐ |
@@ -91,3 +91,18 @@ Groups 1 to 4 and #180 and #181 hold every launch blocker, so they matter most i
 | #194 | If a regular app becomes active while a selection is open, the selection takes the keyboard back. The overlay becomes a non-activating panel, because macOS can refuse to activate Edison over another app. The system prompt isn't a regular app, so it is left alone. |
 
 **Tests:** the coordinate conversions, on main and secondary displays; the remembered area after the display moves, shrinks and disappears. The overlay, the thumbnail and the keyboard need the running app, so those are checked in the virtual machine.
+
+---
+
+## Group 4: Editor safety
+
+**One rule covers #158 and #165: unsaved edits are saved to history as a new item, never dropped.** No question is asked, because a capture often starts from a shortcut in another app, and a dialog at quit can block logging out. Closing the editor yourself still asks, as today.
+
+| Issue | Design |
+|---|---|
+| #158 | Before another capture or image replaces the open one, its unsaved edits go to history. The original item isn't overwritten. Choosing Edit Last Screenshot for the capture already open keeps the open edits. |
+| #165 | Quitting saves unsaved edits the same way. |
+| #165 | Text being typed moves from the view into the session, so every way of closing, replacing or quitting includes it. |
+| #164 | The pixelated image is drawn on white, so a redaction is always solid, in the editor and in the export. |
+
+**Tests:** replace with edits, without edits and with half-typed text; edit the same capture again; quit with edits; redact black text on a transparent image and check every pixel under it is opaque and none show the text's edges.
