@@ -137,6 +137,8 @@ struct PasteBackCoordinator {
         }
 
         guard isAccessibilityTrusted() else {
+            // The user presses ⌘V themselves, which only reaches their app once the Hub is gone.
+            closeHub()
             onAccessibilityDenied()
             completion()
             return
@@ -152,7 +154,7 @@ struct PasteBackCoordinator {
         waitForTargetAppToBecomeReady(targetApp, remainingWait: activationTimeout, completion: completion)
     }
 
-    nonisolated private static func dispatchPaste(to pid: pid_t) {
+    nonisolated static func dispatchPaste(to pid: pid_t) {
         guard let source = CGEventSource(stateID: .hidSystemState) else { return }
 
         let pasteKeyCode = commandVKeyCode()

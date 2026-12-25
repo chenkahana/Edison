@@ -926,6 +926,9 @@ final class AppState: ObservableObject {
         if let frontmostApplication,
            frontmostApplication.bundleIdentifier != Bundle.main.bundleIdentifier {
             pasteBackTargetApp = frontmostApplication
+        } else if NSApp.mainWindow?.isVisible == true {
+            // The editor or Settings is in front. The Hub is never the main window.
+            pasteBackTargetApp = .current
         } else {
             pasteBackTargetApp = lastActiveApp
         }
@@ -1009,6 +1012,15 @@ final class AppState: ObservableObject {
         PasteBackCoordinator(
             writeItemToClipboard: { [weak self] item, mode in
                 self?.clipboardCoordinator.writeItemToClipboard(item, mode: mode) ?? false
+            },
+            dispatchPaste: { [weak self] pid in
+                guard pid == ProcessInfo.processInfo.processIdentifier else {
+                    PasteBackCoordinator.dispatchPaste(to: pid)
+                    return
+                }
+                if !NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) {
+                    self?.messageHUD.show(message: "Copied. There's no text field here to paste into.")
+                }
             },
             closeHub: { [weak self] in
                 self?.windowRouter?.dismissHubForPasteBack()

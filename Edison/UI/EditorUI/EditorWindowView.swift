@@ -799,7 +799,11 @@ private struct EditorSessionView: View {
 
     private func handleKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let characters = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let characters = HubKeyInterception.shortcutCharacters(
+            modifierFlags: event.modifierFlags,
+            characters: event.characters,
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers
+        )?.lowercased() ?? ""
 
         if session.textDraft != nil {
             if event.keyCode == 53 {

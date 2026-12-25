@@ -149,6 +149,7 @@ struct PasteBackTests {
         #expect(events == [
             "clipboard",
             "trusted:false",
+            "close",
             "denied",
             "complete"
         ])
@@ -694,6 +695,7 @@ final class PasteBackTests: XCTestCase {
         XCTAssertEqual(events, [
             "clipboard",
             "trusted:false",
+            "close",
             "denied",
             "complete"
         ])

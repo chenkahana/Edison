@@ -382,10 +382,11 @@ enum HubShelfWindowStyle {
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
 
-        // Open on the display with the pointer, not the one the shelf was last on.
+        // Open on the display with the pointer, not the one the shelf was last on. An open Hub stays where it is.
         let mouseLocation = NSEvent.mouseLocation
+        let openScreen = window.isVisible ? window.screen : nil
         let pointerScreen = NSScreen.screens.first { NSMouseInRect(mouseLocation, $0.frame, false) }
-        guard let screen = pointerScreen ?? window.screen ?? NSScreen.main else { return }
+        guard let screen = openScreen ?? pointerScreen ?? window.screen ?? NSScreen.main else { return }
         let visibleFrame = screen.visibleFrame
         let width = visibleFrame.width
         let height = min(HubTheme.shelfWindowSize.height, visibleFrame.height)

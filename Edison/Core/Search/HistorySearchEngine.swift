@@ -79,13 +79,18 @@ struct HistorySearchQuery: Equatable {
         "topic:" + topic.replacingOccurrences(of: " ", with: "-")
     }
 
+    /// Topics can contain hyphens themselves ("e-commerce"), so both sides are compared with spaces.
+    static func normalizedTopic(_ topic: String) -> String {
+        topic.replacingOccurrences(of: "-", with: " ")
+    }
+
     init(_ raw: String) {
         for token in raw.split(whereSeparator: \.isWhitespace).map(String.init) {
             let lower = token.lowercased()
             if lower.hasPrefix("app:"), token.count > 4 {
                 applicationTerms.append(String(token.dropFirst(4)))
             } else if lower.hasPrefix("topic:"), token.count > 6 {
-                topicTerms.append(String(token.dropFirst(6)).replacingOccurrences(of: "-", with: " "))
+                topicTerms.append(Self.normalizedTopic(String(token.dropFirst(6))))
             } else if lower.hasPrefix("type:"), let type = HistoryItemTypeFilter(token: String(token.dropFirst(5))) {
                 self.type = type
             } else {
@@ -111,7 +116,9 @@ struct HistorySearchEngine {
             guard type.matches(item) else { return false }
             if let tokenType = parsed.type, !tokenType.matches(item) { return false }
             guard parsed.applicationTerms.allSatisfy({ matchesApplication(item, term: $0) }) else { return false }
-            return parsed.topicTerms.allSatisfy { topic in item.topics.contains { $0.caseInsensitiveCompare(topic) == .orderedSame } }
+            return parsed.topicTerms.allSatisfy { topic in
+                item.topics.contains { HistorySearchQuery.normalizedTopic($0).caseInsensitiveCompare(topic) == .orderedSame }
+            }
         }
         var exact: [ClipboardItem] = []
         var viaTopics: [ClipboardItem] = []
@@ -130,24 +137,24 @@ struct HistorySearchEngine {
     }
 
     private func matchesTopics(_ item: ClipboardItem, term: String) -> Bool {
-        item.topics.contains { $0.localizedCaseInsensitiveContains(term) }
+        item.topics.contains { $0.localizedStandardContains(term) }
     }
 
     private func matchesApplication(_ item: ClipboardItem, term: String) -> Bool {
         guard let application = item.sourceApplication else { return false }
-        return (application.localizedName ?? "").localizedCaseInsensitiveContains(term)
-            || application.bundleIdentifier.localizedCaseInsensitiveContains(term)
+        return (application.localizedName ?? "").localizedStandardContains(term)
+            || application.bundleIdentifier.localizedStandardContains(term)
     }
 
     private func matchesContent(_ item: ClipboardItem, term: String) -> Bool {
         switch item.payload {
         case let .text(text):
-            return text.localizedCaseInsensitiveContains(term)
+            return text.localizedStandardContains(term)
         case .fileURL:
-            return item.fileURLs.contains { $0.lastPathComponent.localizedCaseInsensitiveContains(term) }
+            return item.fileURLs.contains { $0.lastPathComponent.localizedStandardContains(term) }
         case .image:
-            return "image screenshot".localizedCaseInsensitiveContains(term)
-                || item.imageSearchText.contains { $0.localizedCaseInsensitiveContains(term) }
+            return "image screenshot".localizedStandardContains(term)
+                || item.imageSearchText.contains { $0.localizedStandardContains(term) }
         }
     }
 }
