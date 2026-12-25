@@ -10,12 +10,65 @@
 		D4CD31DE2F88DF4E008591B0 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D4CD31DD2F88DF4E008591B0 /* Assets.xcassets */; };
 		E1D15A012F99000000A1B2C3 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = E1D15A022F99000000A1B2C3 /* Sparkle */; };
 		E1D15A172F99000000A1B2C3 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D4CD31DD2F88DF4E008591B0 /* Assets.xcassets */; };
+		E2A193212F99000000A1B2C3 /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A193312F99000000A1B2C3 /* main.swift */; };
+		E2A193222F99000000A1B2C3 /* VisionServiceProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A193322F99000000A1B2C3 /* VisionServiceProtocol.swift */; };
+		E2A193232F99000000A1B2C3 /* OnDeviceImageAnalyzer.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A193332F99000000A1B2C3 /* OnDeviceImageAnalyzer.swift */; };
+		E2A193242F99000000A1B2C3 /* Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2A193342F99000000A1B2C3 /* Log.swift */; };
+		E2A193412F99000000A1B2C3 /* VisionService.xpc in Embed XPC Services */ = {isa = PBXBuildFile; fileRef = E2A193102F99000000A1B2C3 /* VisionService.xpc */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		E2A193422F99000000A1B2C3 /* VisionService.xpc in Embed XPC Services */ = {isa = PBXBuildFile; fileRef = E2A193102F99000000A1B2C3 /* VisionService.xpc */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		E2A193512F99000000A1B2C3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D4CD31912F88DEA7008591B0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E2A193112F99000000A1B2C3;
+			remoteInfo = VisionService;
+		};
+		E2A193522F99000000A1B2C3 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D4CD31912F88DEA7008591B0 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = E2A193112F99000000A1B2C3;
+			remoteInfo = VisionService;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E2A193612F99000000A1B2C3 /* Embed XPC Services */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
+			dstSubfolderSpec = 16;
+			files = (
+				E2A193412F99000000A1B2C3 /* VisionService.xpc in Embed XPC Services */,
+			);
+			name = "Embed XPC Services";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		E2A193622F99000000A1B2C3 /* Embed XPC Services */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/XPCServices";
+			dstSubfolderSpec = 16;
+			files = (
+				E2A193422F99000000A1B2C3 /* VisionService.xpc in Embed XPC Services */,
+			);
+			name = "Embed XPC Services";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		D4CD31992F88DEA7008591B0 /* Edison - Clipboard Manager.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Edison - Clipboard Manager.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		D4CD31DD2F88DF4E008591B0 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E1D15A182F99000000A1B2C3 /* Edison - Clipboard Manager.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Edison - Clipboard Manager.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		E2A193312F99000000A1B2C3 /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = main.swift; path = VisionService/main.swift; sourceTree = "<group>"; };
+		E2A193322F99000000A1B2C3 /* VisionServiceProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = VisionServiceProtocol.swift; path = Edison/Core/Intelligence/VisionServiceProtocol.swift; sourceTree = "<group>"; };
+		E2A193332F99000000A1B2C3 /* OnDeviceImageAnalyzer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = OnDeviceImageAnalyzer.swift; path = Edison/Core/Intelligence/OnDeviceImageAnalyzer.swift; sourceTree = "<group>"; };
+		E2A193342F99000000A1B2C3 /* Log.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Log.swift; path = Edison/Core/Log.swift; sourceTree = "<group>"; };
+		E2A193102F99000000A1B2C3 /* VisionService.xpc */ = {isa = PBXFileReference; explicitFileType = "wrapper.xpc-service"; includeInIndex = 0; path = VisionService.xpc; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -42,6 +95,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E2A193132F99000000A1B2C3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -50,6 +110,7 @@
 			children = (
 				D4CD31DD2F88DF4E008591B0 /* Assets.xcassets */,
 				D4CD319B2F88DEA7008591B0 /* Edison */,
+				E2A193172F99000000A1B2C3 /* VisionService */,
 				D4CD319A2F88DEA7008591B0 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -59,8 +120,20 @@
 			children = (
 				D4CD31992F88DEA7008591B0 /* Edison - Clipboard Manager.app */,
 				E1D15A182F99000000A1B2C3 /* Edison - Clipboard Manager.app */,
+				E2A193102F99000000A1B2C3 /* VisionService.xpc */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		E2A193172F99000000A1B2C3 /* VisionService */ = {
+			isa = PBXGroup;
+			children = (
+				E2A193312F99000000A1B2C3 /* main.swift */,
+				E2A193322F99000000A1B2C3 /* VisionServiceProtocol.swift */,
+				E2A193332F99000000A1B2C3 /* OnDeviceImageAnalyzer.swift */,
+				E2A193342F99000000A1B2C3 /* Log.swift */,
+			);
+			name = VisionService;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -73,10 +146,12 @@
 				D4CD31952F88DEA7008591B0 /* Sources */,
 				D4CD31962F88DEA7008591B0 /* Frameworks */,
 				D4CD31972F88DEA7008591B0 /* Resources */,
+				E2A193612F99000000A1B2C3 /* Embed XPC Services */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E2A193712F99000000A1B2C3 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				D4CD319B2F88DEA7008591B0 /* Edison */,
@@ -95,10 +170,12 @@
 				E1D15A142F99000000A1B2C3 /* Sources */,
 				E1D15A152F99000000A1B2C3 /* Frameworks */,
 				E1D15A162F99000000A1B2C3 /* Resources */,
+				E2A193622F99000000A1B2C3 /* Embed XPC Services */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				E2A193722F99000000A1B2C3 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				D4CD319B2F88DEA7008591B0 /* Edison */,
@@ -110,6 +187,22 @@
 			productName = Edison;
 			productReference = E1D15A182F99000000A1B2C3 /* Edison - Clipboard Manager.app */;
 			productType = "com.apple.product-type.application";
+		};
+		E2A193112F99000000A1B2C3 /* VisionService */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E2A193142F99000000A1B2C3 /* Build configuration list for PBXNativeTarget "VisionService" */;
+			buildPhases = (
+				E2A193122F99000000A1B2C3 /* Sources */,
+				E2A193132F99000000A1B2C3 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VisionService;
+			productName = VisionService;
+			productReference = E2A193102F99000000A1B2C3 /* VisionService.xpc */;
+			productType = "com.apple.product-type.xpc-service";
 		};
 /* End PBXNativeTarget section */
 
@@ -145,6 +238,7 @@
 			targets = (
 				D4CD31982F88DEA7008591B0 /* Edison */,
 				E1D15A102F99000000A1B2C3 /* Edison DMG */,
+				E2A193112F99000000A1B2C3 /* VisionService */,
 			);
 		};
 /* End PBXProject section */
@@ -183,7 +277,31 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E2A193122F99000000A1B2C3 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E2A193212F99000000A1B2C3 /* main.swift in Sources */,
+				E2A193222F99000000A1B2C3 /* VisionServiceProtocol.swift in Sources */,
+				E2A193232F99000000A1B2C3 /* OnDeviceImageAnalyzer.swift in Sources */,
+				E2A193242F99000000A1B2C3 /* Log.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		E2A193712F99000000A1B2C3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E2A193112F99000000A1B2C3 /* VisionService */;
+			targetProxy = E2A193512F99000000A1B2C3 /* PBXContainerItemProxy */;
+		};
+		E2A193722F99000000A1B2C3 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = E2A193112F99000000A1B2C3 /* VisionService */;
+			targetProxy = E2A193522F99000000A1B2C3 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		D4CD31A22F88DEA8008591B0 /* Debug */ = {
@@ -510,6 +628,47 @@
 			};
 			name = Release;
 		};
+		E2A193152F99000000A1B2C3 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 4;
+				DEVELOPMENT_TEAM = DPF8459C2J;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Edison Image Reader";
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.chenkahana.Edison.VisionService;
+				PRODUCT_NAME = VisionService;
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		E2A193162F99000000A1B2C3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 4;
+				DEVELOPMENT_TEAM = DPF8459C2J;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				SWIFT_TREAT_WARNINGS_AS_ERRORS = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Edison Image Reader";
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.chenkahana.Edison.VisionService;
+				PRODUCT_NAME = VisionService;
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -536,6 +695,15 @@
 			buildConfigurations = (
 				E1D15A122F99000000A1B2C3 /* Debug */,
 				E1D15A132F99000000A1B2C3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E2A193142F99000000A1B2C3 /* Build configuration list for PBXNativeTarget "VisionService" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E2A193152F99000000A1B2C3 /* Debug */,
+				E2A193162F99000000A1B2C3 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

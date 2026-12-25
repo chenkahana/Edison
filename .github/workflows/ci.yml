@@ -117,3 +117,33 @@ jobs:
             -destination "platform=macOS" \
             -configuration Release \
             CODE_SIGNING_ALLOWED=NO
+
+  memory:
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and sign to run locally
+        run: |
+          xcode=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
+          sudo xcode-select -s "$xcode"
+          xcodebuild build -project Edison.xcodeproj -scheme "Edison" -destination "platform=macOS" \
+            -configuration Release -derivedDataPath "$RUNNER_TEMP/dd" -quiet \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+
+      - name: Memory of the published app, for comparison
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -p Edison.dmg -D "$RUNNER_TEMP/published"
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" "$RUNNER_TEMP/published/Edison.dmg" > /dev/null
+          ditto "$RUNNER_TEMP/dmg/Edison - Clipboard Manager.app" "$RUNNER_TEMP/published/Edison - Clipboard Manager.app"
+          scripts/ci-memory.sh "$RUNNER_TEMP/published/Edison - Clipboard Manager.app" "Published"
+
+      - name: Memory of this build
+        run: scripts/ci-memory.sh "$RUNNER_TEMP/dd/Build/Products/Release/Edison - Clipboard Manager.app" "This build" 150
