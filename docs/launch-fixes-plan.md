@@ -17,7 +17,7 @@ A group starts when the one before it is done. Any test that fails sends its gro
 | # | Group | Issues | Why together | Plan | Build | Test |
 |---|---|---|---|---|---|---|
 | 1 | Recording what you copy | #159 #160 #161 #169 #178 #182 #191 #192 | One rewrite of how `ClipboardMonitor` reads a change | ☑ | ☑ | ☑ |
-| 2 | Keeping history intact | #162 #166 #168 #170 | One item lifecycle in `ClipboardCoordinator` | ☐ | ☐ | ☐ |
+| 2 | Keeping history intact | #162 #166 #168 #170 | One item lifecycle in `ClipboardCoordinator` | ☑ | ☐ | ☐ |
 | 3 | Capture sessions | #157 #172 #173 #174 #194 | Overlay lifetime and screen coordinates in `CaptureEngine` | ☐ | ☐ | ☐ |
 | 4 | Editor safety | #158 #164 #165 | Unsaved work and redaction | ☐ | ☐ | ☐ |
 | 5 | Image size and speed | #167 #171 #175 #193 | One image pipeline, off the main thread | ☐ | ☐ | ☐ |
@@ -61,3 +61,18 @@ Groups 1 to 4 and #180 and #181 hold every launch blocker, so they matter most i
 **Not covered:** animated GIFs are stored as a still image. Dragging a multi-file card out gives the first file.
 
 **Tests:** each row above on a private pasteboard; several files with old and new JSON; late writes; a second copy made during a slow image; text comparison for equal, different and look-alike (é in two forms) strings.
+
+---
+
+## Group 2: Keeping history intact
+
+| Issue | Design |
+|---|---|
+| #162 | When a copy replaces an identical item, the new one takes over its favorite, and its place in every collection. |
+| #166 | The age limit is applied whenever an item is added and once an hour. Removed items also leave their collections. |
+| #168 | Deleting remembers which collections held the item, and where. Undo puts it back. It still returns to the front of history, which an existing test asks for. |
+| #170 | Quitting finishes a pending delete. At launch, image files no item refers to are removed. |
+
+**Safety of the image cleanup:** it is skipped when no items were loaded, so a history that failed to load can't cost anyone their images. It also leaves files from the last hour alone.
+
+**Tests:** copy again with favorite and two collections; an aged item removed by a new copy; undo in the same position in a collection; quit during the undo window; cleanup keeps used and recent files, and does nothing for an empty history.
