@@ -143,8 +143,8 @@ struct HistorySearchEngine {
         switch item.payload {
         case let .text(text):
             return text.localizedCaseInsensitiveContains(term)
-        case let .fileURL(url):
-            return url.lastPathComponent.localizedCaseInsensitiveContains(term)
+        case .fileURL:
+            return item.fileURLs.contains { $0.lastPathComponent.localizedCaseInsensitiveContains(term) }
         case .image:
             return "image screenshot".localizedCaseInsensitiveContains(term)
                 || item.imageSearchText.contains { $0.localizedCaseInsensitiveContains(term) }

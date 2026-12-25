@@ -9,8 +9,7 @@ final class AppState: ObservableObject {
 
     // MARK: - Delegated clipboard/history state
 
-    /// The coordinator owns historyItems, deletedItemForUndo, showDeleteUndoToast,
-    /// and suppressedClipboardPayloads. AppState re-emits coordinator's objectWillChange
+    /// The coordinator owns historyItems, deletedItemForUndo and showDeleteUndoToast. AppState re-emits coordinator's objectWillChange
     /// so existing view bindings (which observe AppState) continue to trigger re-renders.
     private let clipboardCoordinator: ClipboardCoordinator
     private var coordinatorCancellable: AnyCancellable?
@@ -48,11 +47,11 @@ final class AppState: ObservableObject {
     func addFileReferenceToHistory(_ file: URL) -> HubFileImportOutcome {
         guard let url = HubFileImportOutcome.localReference(file), !url.hasDirectoryPath else { return .rejected }
         if historyItems.contains(where: { item in
-            guard case .fileURL(let stored) = item.payload else { return false }
+            guard case .fileURL(let stored) = item.payload, item.otherFileURLs == nil else { return false }
             return stored.standardizedFileURL.path == url.path
         }) { return .duplicate }
         let item = ClipboardItem(payload: .fileURL(url))
-        clipboardCoordinator.addToHistory(item, source: .internalAction)
+        clipboardCoordinator.addToHistory(item)
         return historyItems.contains(where: { $0.id == item.id }) ? .added : .rejected
     }
 
@@ -256,10 +255,10 @@ final class AppState: ObservableObject {
 
         // Wire capture coordinator closures (closures reference self, safe now).
         captureCoordinator.addToHistory = { [weak self] item in
-            self?.clipboardCoordinator.addToHistory(item, source: .internalAction)
+            self?.clipboardCoordinator.addToHistory(item)
         }
-        captureCoordinator.suppressClipboardPayload = { [weak self] payload in
-            self?.clipboardCoordinator.suppressPayload(payload)
+        captureCoordinator.writeToClipboard = { [weak self] pngData in
+            self?.clipboardCoordinator.writeScreenshotToClipboard(pngData)
         }
         captureCoordinator.historyItems = { [weak self] in
             self?.clipboardCoordinator.historyItems ?? []
@@ -358,6 +357,7 @@ final class AppState: ObservableObject {
                 self.collections = loadedCollections
                 // Applies retention while the app wasn't running, not just when settings are saved.
                 self.clipboardCoordinator.trimHistoryToSettingsLimit()
+                if self.settingsStore.isHistoryPaused { self.setHistoryPaused(true) }
                 self.clipboardCoordinator.startMonitor()
                 self.intelligence.start()
             }
@@ -753,9 +753,9 @@ final class AppState: ObservableObject {
         if let url = item.linkURL {
             dismissHub()
             NSWorkspace.shared.open(url)
-        } else if case let .fileURL(url) = item.payload {
+        } else if case .fileURL = item.payload {
             dismissHub()
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            NSWorkspace.shared.activateFileViewerSelecting(item.fileURLs)
         } else if case .image = item.payload {
             editImageItem(itemID: itemID)
         }
@@ -764,6 +764,7 @@ final class AppState: ObservableObject {
     func setHistoryPaused(_ paused: Bool) {
         isHistoryPaused = paused
         clipboardMonitor.isPaused = paused
+        if enableRuntimeServices { settingsStore.isHistoryPaused = paused }
         NotificationCenter.default.post(name: .edisonHistoryPauseChanged, object: paused)
     }
 
@@ -1047,8 +1048,8 @@ final class AppState: ObservableObject {
             )
             try data.write(to: url, options: .atomic)
             return [url]
-        case let .fileURL(url):
-            return [url]
+        case .fileURL:
+            return item.fileURLs
         }
     }
 

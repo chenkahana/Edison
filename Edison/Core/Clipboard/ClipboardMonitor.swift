@@ -12,11 +12,46 @@ final class ClipboardMonitor {
     private var timer: Timer?
     /// While paused, clipboard changes are acknowledged but never stored, so resuming
     /// does not retroactively capture what was copied in the meantime.
-    var isPaused = false
+    var isPaused = false {
+        didSet {
+            guard isPaused != oldValue else { return }
+            markCurrentChangeObserved()
+        }
+    }
     private var lastChangeCount: Int
+    /// A change whose content hasn't been read yet. An app clears the clipboard before it writes, and only the clear
+    /// raises the change count, so a check in between finds nothing and has to look at the same change again.
+    private var pendingChange: PendingChange?
     private var onNewItem: ((ClipboardItem) -> Void)?
     private var wakeObserver: NSObjectProtocol?
+    /// Only takes bytes off the pasteboard, so slow work on one copy never makes Edison miss the next.
+    private let readQueue = DispatchQueue(label: "edison.clipboard.reading", qos: .userInitiated)
+    /// Resizes and saves, in the order things were copied.
     private let processingQueue = DispatchQueue(label: "edison.clipboard.processing", qos: .utility)
+
+    private struct PendingChange {
+        let changeCount: Int
+        let sourceApplication: ClipboardSourceApplication?
+        var remainingReads = 8
+        var isReading = false
+    }
+
+    private enum CopiedContent {
+        case text(String, declaredTypes: [String], representations: [(String, Data)])
+        case image(Data)
+        case files([URL])
+    }
+
+    private enum ReadResult {
+        case content(CopiedContent)
+        case nothingYet
+        case skip
+    }
+
+    private static let imageTypes: [NSPasteboard.PasteboardType] = [
+        .png, .tiff, .init("public.jpeg"), .init("public.heic"), .init("com.compuserve.gif"),
+        .init("org.webmproject.webp"), .init("com.microsoft.bmp")
+    ]
 
     init(
         pasteboard: NSPasteboard = .general,
@@ -60,14 +95,25 @@ final class ClipboardMonitor {
 
     func markCurrentChangeObserved() {
         lastChangeCount = pasteboard.changeCount
+        pendingChange = nil
     }
 
     func checkForChanges() {
         let changeCount = pasteboard.changeCount
-        guard changeCount != lastChangeCount else { return }
-        lastChangeCount = changeCount
-        guard !isPaused else { return }
-        processPasteboardSnapshot(expectedChangeCount: changeCount)
+        if changeCount != lastChangeCount {
+            lastChangeCount = changeCount
+            pendingChange = isPaused
+                ? nil
+                : PendingChange(changeCount: changeCount, sourceApplication: sourceApplicationProvider())
+        }
+        readPendingChange()
+    }
+
+    /// Call before Edison replaces what's on the clipboard: waits until a copy it hasn't recorded yet has been read.
+    func readUnrecordedChange() {
+        guard onNewItem != nil else { return }
+        checkForChanges()
+        readQueue.sync {}
     }
 
     private func registerWakeObserverIfNeeded() {
@@ -77,27 +123,79 @@ final class ClipboardMonitor {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.handleWake()
+            self?.checkForChanges()
         }
     }
 
-    private func handleWake() {
-        let changeCount = pasteboard.changeCount
-        guard changeCount != lastChangeCount else { return }
-        lastChangeCount = changeCount
-        guard !isPaused else { return }
-        processPasteboardSnapshot(expectedChangeCount: changeCount)
+    private func readPendingChange() {
+        guard var change = pendingChange, !change.isReading else { return }
+        guard change.remainingReads > 0 else {
+            pendingChange = nil
+            return
+        }
+        change.remainingReads -= 1
+        change.isReading = true
+        pendingChange = change
+
+        let pasteboard = self.pasteboard
+        readQueue.async { [weak self] in
+            guard let self else { return }
+            let result = self.read(from: pasteboard, expectedChangeCount: change.changeCount)
+            if case let .content(content) = result {
+                self.process(content, sourceApplication: change.sourceApplication)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.pendingChange?.changeCount == change.changeCount else { return }
+                if case .nothingYet = result {
+                    self.pendingChange?.isReading = false
+                } else {
+                    self.pendingChange = nil
+                }
+            }
+        }
     }
 
-    private func processPasteboardSnapshot(expectedChangeCount: Int) {
-        let pasteboard = self.pasteboard
-        let sourceApplication = sourceApplicationProvider()
+    private func read(from pasteboard: NSPasteboard, expectedChangeCount: Int) -> ReadResult {
+        guard pasteboard.changeCount == expectedChangeCount,
+              !shouldSkipStorage(for: pasteboard.types) else { return .skip }
+        guard let content = readContent(from: pasteboard) else { return .nothingYet }
+        // The content is only trusted if nothing replaced it, or marked it private, while it was being read.
+        guard pasteboard.changeCount == expectedChangeCount,
+              !shouldSkipStorage(for: pasteboard.types) else { return .skip }
+        return .content(content)
+    }
+
+    private func readContent(from pasteboard: NSPasteboard) -> CopiedContent? {
+        guard let item = pasteboard.pasteboardItems?.first else { return nil }
+        let imageType = item.availableType(from: Self.imageTypes)
+
+        // Finder writes the file names as text next to the files. Screenshot tools write a file next to its image.
+        let files = (pasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] ?? []).map { ($0 as NSURL).filePathURL ?? $0 }
+        if !files.isEmpty, imageType == nil { return .files(files) }
+
+        if files.isEmpty, let text = item.string(forType: .string), !text.isEmpty {
+            let richTypes: Set<NSPasteboard.PasteboardType> = [.rtf, .rtfd, .html]
+            let declaredTypes = item.types.filter { $0 == .string || richTypes.contains($0) }
+            guard declaredTypes.contains(where: richTypes.contains) else {
+                return .text(text, declaredTypes: [], representations: [])
+            }
+            let representations = declaredTypes.compactMap { type in
+                item.data(forType: type).map { (type.rawValue, $0) }
+            }
+            return .text(text, declaredTypes: declaredTypes.map(\.rawValue), representations: representations)
+        }
+
+        if let imageType, let data = item.data(forType: imageType) { return .image(data) }
+        if !files.isEmpty { return .files(files) }
+        return (pasteboard.readObjects(forClasses: [NSURL.self], options: nil)?.first as? URL).map { .files([$0]) }
+    }
+
+    private func process(_ content: CopiedContent, sourceApplication: ClipboardSourceApplication?) {
         processingQueue.async { [weak self] in
-            guard let item = self?.makeClipboardItem(
-                from: pasteboard,
-                expectedChangeCount: expectedChangeCount,
-                sourceApplication: sourceApplication
-            ) else { return }
+            guard let item = self?.makeClipboardItem(from: content, sourceApplication: sourceApplication) else { return }
             DispatchQueue.main.async {
                 self?.onNewItem?(item)
             }
@@ -105,96 +203,49 @@ final class ClipboardMonitor {
     }
 
     private func makeClipboardItem(
-        from pasteboard: NSPasteboard,
-        expectedChangeCount: Int,
+        from content: CopiedContent,
         sourceApplication: ClipboardSourceApplication?
     ) -> ClipboardItem? {
-        guard pasteboard.changeCount == expectedChangeCount,
-              !shouldSkipStorage(for: pasteboard.types),
-              let pasteboardItem = pasteboard.pasteboardItems?.first else {
-            return nil
-        }
-
-        if let text = pasteboardItem.string(forType: .string), !text.isEmpty {
+        switch content {
+        case .text(var text, let declaredTypes, let representations):
+            // Pasteboard strings are bridged; a native copy makes every later comparison and save fast.
+            text.makeContiguousUTF8()
             let itemID = UUID()
-            let richTypes: Set<NSPasteboard.PasteboardType> = [.rtf, .rtfd, .html]
-            let allowlistedTypes: Set<NSPasteboard.PasteboardType> = [.string, .rtf, .rtfd, .html]
-            let declaredTypes = pasteboardItem.types.filter { allowlistedTypes.contains($0) }
-            let hasRichRepresentation = declaredTypes.contains { richTypes.contains($0) }
-
-            guard hasRichRepresentation else {
-                guard pasteboard.changeCount == expectedChangeCount else { return nil }
-                return ClipboardItem(
-                    id: itemID,
-                    sourceApplication: sourceApplication,
-                    payload: .text(text)
-                )
+            guard !declaredTypes.isEmpty else {
+                return ClipboardItem(id: itemID, sourceApplication: sourceApplication, payload: .text(text))
             }
-
-            let readableRepresentations = declaredTypes.compactMap { type -> (String, Data)? in
-                guard let data = pasteboardItem.data(forType: type) else { return nil }
-                return (type.rawValue, data)
-            }
-            let readableTypes = Set(readableRepresentations.map(\.0))
             let saved = representationStore.save(
-                representations: readableRepresentations,
-                declaredTypeIdentifiers: declaredTypes.map(\.rawValue),
+                representations: representations.map { (typeIdentifier: $0.0, data: $0.1) },
+                declaredTypeIdentifiers: declaredTypes,
                 itemID: itemID
             )
-            let unreadable = declaredTypes.compactMap { type -> ClipboardRepresentationDegradation? in
-                guard !readableTypes.contains(type.rawValue) else { return nil }
-                return ClipboardRepresentationDegradation(typeIdentifier: type.rawValue, reason: .readFailure)
+            let readableTypes = Set(representations.map(\.0))
+            let unreadable = declaredTypes.filter { !readableTypes.contains($0) }.map {
+                ClipboardRepresentationDegradation(typeIdentifier: $0, reason: .readFailure)
             }
-            let textRepresentations = ClipboardTextRepresentations(
-                declaredTypeIdentifiers: saved.declaredTypeIdentifiers,
-                storedRepresentations: saved.storedRepresentations,
-                degradations: saved.degradations + unreadable
-            )
-            let item = ClipboardItem(
+            return ClipboardItem(
                 id: itemID,
                 sourceApplication: sourceApplication,
                 payload: .text(text),
-                textRepresentations: textRepresentations
+                textRepresentations: ClipboardTextRepresentations(
+                    declaredTypeIdentifiers: saved.declaredTypeIdentifiers,
+                    storedRepresentations: saved.storedRepresentations,
+                    degradations: saved.degradations + unreadable
+                )
             )
-
-            guard pasteboard.changeCount == expectedChangeCount else {
-                representationStore.delete(item.textRepresentations)
-                return nil
+        case let .image(data):
+            return ImageProcessing.prepareImagePayload(from: data).map {
+                ClipboardItem(sourceApplication: sourceApplication, payload: .image($0))
             }
-            return item
-        }
-
-        if let tiffData = pasteboardItem.data(forType: .tiff),
-           let prepared = ImageProcessing.prepareImagePayload(from: tiffData) {
-            guard pasteboard.changeCount == expectedChangeCount else {
-                ImageStore.delete(relativePath: prepared.imagePath)
-                ImageStore.delete(relativePath: prepared.thumbnailPath)
-                return nil
+        case let .files(urls):
+            return urls.first.map {
+                ClipboardItem(
+                    sourceApplication: sourceApplication,
+                    payload: .fileURL($0),
+                    otherFileURLs: urls.count > 1 ? Array(urls.dropFirst()) : nil
+                )
             }
-            return ClipboardItem(
-                sourceApplication: sourceApplication,
-                payload: .image(prepared)
-            )
         }
-
-        if let fileURL = pasteboard.readObjects(forClasses: [NSURL.self], options: nil)?.first as? URL {
-            guard pasteboard.changeCount == expectedChangeCount else { return nil }
-            return ClipboardItem(
-                sourceApplication: sourceApplication,
-                payload: .fileURL(fileURL)
-            )
-        }
-
-        if let value = pasteboardItem.string(forType: .fileURL),
-           let url = URL(string: value) {
-            guard pasteboard.changeCount == expectedChangeCount else { return nil }
-            return ClipboardItem(
-                sourceApplication: sourceApplication,
-                payload: .fileURL(url)
-            )
-        }
-
-        return nil
     }
 
     func shouldSkipStorage(for types: [NSPasteboard.PasteboardType]?) -> Bool {

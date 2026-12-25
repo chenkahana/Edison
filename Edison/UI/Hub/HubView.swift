@@ -701,7 +701,7 @@ extension ClipboardItem {
         case .image:
             return "Image"
         case let .fileURL(url):
-            return url.lastPathComponent
+            return fileTitle ?? url.lastPathComponent
         }
     }
 
@@ -712,8 +712,8 @@ extension ClipboardItem {
             return compact.isEmpty ? "Text item" : compact
         case .image:
             return nil
-        case let .fileURL(url):
-            return url.path
+        case .fileURL:
+            return fileURLs.map(\.path).joined(separator: "\n")
         }
     }
 
@@ -755,7 +755,7 @@ extension ClipboardItem {
             }
             return "Image"
         case let .fileURL(url):
-            return url.lastPathComponent
+            return fileTitle ?? url.lastPathComponent
         }
     }
 

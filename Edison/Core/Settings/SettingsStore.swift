@@ -33,6 +33,12 @@ final class SettingsStore {
         }
     }
 
+    /// Kept apart from `AppSettings` so Restore Defaults never resumes a paused history.
+    var isHistoryPaused: Bool {
+        get { defaults.bool(forKey: "edison.history.paused") }
+        set { defaults.set(newValue, forKey: "edison.history.paused") }
+    }
+
     func reset() {
         defaults.removeObject(forKey: key)
     }

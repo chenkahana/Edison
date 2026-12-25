@@ -314,7 +314,9 @@ struct HubItemActionMenu: View {
             }
         }
         Divider()
-        Button("Export…", action: onExport)
+        if item.otherFileURLs == nil {
+            Button("Export…", action: onExport)
+        }
         Button("Share…", action: onShare)
         Divider()
         Button(role: .destructive, action: onDelete) {

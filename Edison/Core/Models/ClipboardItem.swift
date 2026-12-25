@@ -107,6 +107,8 @@ struct ClipboardItem: Codable, Identifiable, Hashable {
     let sourceApplication: ClipboardSourceApplication?
     let payload: ClipboardPayload
     let textRepresentations: ClipboardTextRepresentations?
+    /// The rest of a copy of several files; `payload` holds the first. Older versions ignore it and show that one.
+    let otherFileURLs: [URL]?
     /// Labels and tags derived on this Mac; never part of what pastes. Nil until processed.
     var intelligence: ClipboardIntelligence?
 
@@ -117,6 +119,7 @@ struct ClipboardItem: Codable, Identifiable, Hashable {
         sourceApplication: ClipboardSourceApplication? = nil,
         payload: ClipboardPayload,
         textRepresentations: ClipboardTextRepresentations? = nil,
+        otherFileURLs: [URL]? = nil,
         intelligence: ClipboardIntelligence? = nil
     ) {
         self.id = id
@@ -125,6 +128,7 @@ struct ClipboardItem: Codable, Identifiable, Hashable {
         self.sourceApplication = sourceApplication
         self.payload = payload
         self.textRepresentations = textRepresentations
+        self.otherFileURLs = otherFileURLs
         self.intelligence = intelligence
     }
 }
@@ -136,13 +140,37 @@ extension ClipboardItem {
         return text.unicodeScalars.count
     }
 
+    /// Every copied file, in order; empty for text and images.
+    var fileURLs: [URL] {
+        guard case let .fileURL(url) = payload else { return [] }
+        return [url] + (otherFileURLs ?? [])
+    }
+
+    /// The file's name, or "a.txt and 2 more" for several.
+    var fileTitle: String? {
+        guard let first = fileURLs.first else { return nil }
+        let others = fileURLs.count - 1
+        return others > 0 ? "\(first.lastPathComponent) and \(others.formatted()) more" : first.lastPathComponent
+    }
+
+    /// Byte for byte, unlike `==`, which treats differently encoded accents as the same text.
+    private static func hasSameBytes(_ text: String, _ other: String) -> Bool {
+        guard text.utf8.count == other.utf8.count else { return false }
+        let isSame = text.utf8.withContiguousStorageIfAvailable { bytes in
+            other.utf8.withContiguousStorageIfAvailable { otherBytes in
+                bytes.count == 0 || memcmp(bytes.baseAddress!, otherBytes.baseAddress!, bytes.count) == 0
+            }
+        }
+        return (isSame ?? nil) ?? text.utf8.elementsEqual(other.utf8)
+    }
+
     func hasSameClipboardIdentity(as other: ClipboardItem) -> Bool {
         switch (payload, other.payload) {
         case let (.text(text), .text(otherText)):
-            return Data(text.utf8) == Data(otherText.utf8)
+            return Self.hasSameBytes(text, otherText)
                 && richRepresentationIdentity == other.richRepresentationIdentity
         default:
-            return payload == other.payload
+            return payload == other.payload && otherFileURLs == other.otherFileURLs
         }
     }
 

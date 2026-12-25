@@ -11,7 +11,7 @@ import OSLog
 //
 // Created and owned by AppState. AppState preserves its public API by
 // delegating to this coordinator. The clipboard seam is explicit: two
-// injected closures (addToHistory, suppressClipboardPayload) allow
+// injected closures (addToHistory, writeToClipboard) allow
 // CaptureCoordinator to call back into ClipboardCoordinator through AppState
 // without a direct dependency between the two coordinators.
 
@@ -43,9 +43,8 @@ final class CaptureCoordinator: ObservableObject {
     /// Called when a screenshot becomes a ClipboardItem in history.
     var addToHistory: (ClipboardItem) -> Void
 
-    /// Called when writing image data to the pasteboard so the clipboard
-    /// monitor skips the re-ingestion of that payload.
-    var suppressClipboardPayload: (ClipboardPayload) -> Void
+    /// Copies a screenshot's PNG without recording it in history a second time.
+    var writeToClipboard: (Data) -> Void
 
     /// Called when the coordinator needs to look up an existing item in history
     /// (for in-place update during commit). Injected by AppState.
@@ -113,7 +112,7 @@ final class CaptureCoordinator: ObservableObject {
         imageStore: ImageStore.Type = ImageStore.self,
         windowRouter: WindowRouter?,
         addToHistory: @escaping (ClipboardItem) -> Void = { _ in },
-        suppressClipboardPayload: @escaping (ClipboardPayload) -> Void = { _ in },
+        writeToClipboard: @escaping (Data) -> Void = { _ in },
         historyItems: @escaping () -> [ClipboardItem] = { [] },
         setHistoryItems: @escaping ([ClipboardItem]) -> Void = { _ in },
         promoteItemToFront: @escaping (UUID) -> Void = { _ in },
@@ -126,7 +125,7 @@ final class CaptureCoordinator: ObservableObject {
         self.imageStore = imageStore
         self.windowRouter = windowRouter
         self.addToHistory = addToHistory
-        self.suppressClipboardPayload = suppressClipboardPayload
+        self.writeToClipboard = writeToClipboard
         self.historyItems = historyItems
         self.setHistoryItems = setHistoryItems
         self.promoteItemToFront = promoteItemToFront
@@ -501,7 +500,7 @@ final class CaptureCoordinator: ObservableObject {
             lastScreenshotSession = session.duplicateForEditing()
 
             if copyToClipboard {
-                writeImageDataToClipboard(pngData, payload: item.payload)
+                writeToClipboard(pngData)
             }
             return true
         } catch {
@@ -543,13 +542,6 @@ final class CaptureCoordinator: ObservableObject {
         let item = ClipboardItem(payload: .image(prepared))
         addToHistory(item)
         return item
-    }
-
-    private func writeImageDataToClipboard(_ data: Data, payload: ClipboardPayload) {
-        suppressClipboardPayload(payload)
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        _ = pasteboard.setData(data, forType: .png)
     }
 
     /// A floating prompt, not `NSAlert.runModal()`: this fires from a hotkey while another app is

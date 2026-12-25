@@ -143,7 +143,7 @@ struct ClipboardFidelityIntegrationTests {
         #expect(capturedBytes[NSPasteboard.PasteboardType.string.rawValue] == fidelityPlainData)
 
         let coordinator = harness.makeCoordinator()
-        coordinator.addToHistory(captured, source: .internalAction)
+        coordinator.addToHistory(captured)
         #expect(coordinator.writeItemToClipboard(captured, mode: .sourceFormatting))
         #expect(harness.pasteboard.pasteboardItems?.count == 1)
         let replayedAllowlistedTypes = harness.pasteboard.pasteboardItems?.first?.types.filter {
@@ -324,12 +324,12 @@ struct ClipboardFidelityIntegrationTests {
         defer { harness.cleanup() }
         let coordinator = harness.makeCoordinator()
         let original = ClipboardItem(payload: .text(fidelityPlainText))
-        coordinator.addToHistory(original, source: .internalAction)
+        coordinator.addToHistory(original)
         #expect(coordinator.writeItemToClipboard(original))
 
         let externalID = await withCheckedContinuation { continuation in
             harness.monitor.start { item in
-                coordinator.addToHistory(item, source: .clipboard)
+                coordinator.addToHistory(item)
                 continuation.resume(returning: item.id)
             }
             harness.pasteboard.clearContents()
@@ -479,11 +479,11 @@ final class ClipboardFidelityIntegrationTests: XCTestCase {
         defer { harness.cleanup() }
         let coordinator = harness.makeCoordinator()
         let original = ClipboardItem(payload: .text(fidelityPlainText))
-        coordinator.addToHistory(original, source: .internalAction)
+        coordinator.addToHistory(original)
         XCTAssertTrue(coordinator.writeItemToClipboard(original))
         let externalID = await withCheckedContinuation { continuation in
             harness.monitor.start { item in
-                coordinator.addToHistory(item, source: .clipboard)
+                coordinator.addToHistory(item)
                 continuation.resume(returning: item.id)
             }
             harness.pasteboard.clearContents()

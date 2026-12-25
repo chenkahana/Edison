@@ -59,7 +59,7 @@ final class SemanticSearchIndex: @unchecked Sendable {
         switch item.payload {
         case let .text(text): parts.append(String(text.prefix(1_000)))
         case .image: parts.append(String((intelligence?.recognizedText ?? "").prefix(1_000)))
-        case let .fileURL(url): parts.append(url.deletingPathExtension().lastPathComponent)
+        case .fileURL: parts += item.fileURLs.prefix(20).map { $0.deletingPathExtension().lastPathComponent }
         }
         let document = parts.joined(separator: ". ").trimmingCharacters(in: .whitespacesAndNewlines)
         return document.isEmpty ? nil : document

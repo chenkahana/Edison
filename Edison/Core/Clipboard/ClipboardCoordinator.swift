@@ -11,12 +11,9 @@ enum ClipboardWriteMode: Equatable {
 
 // MARK: - ClipboardCoordinator
 //
-// Owns history mutation, clipboard writes, and suppression tracking.
+// Owns history mutation and clipboard writes.
 // Created and owned by AppState. AppState preserves its public API by
 // delegating to this coordinator.
-//
-// suppressedClipboardPayloads is reserved for screenshot writes that bypass
-// writeItemToClipboard and cannot mark the monitor change directly.
 
 @MainActor
 final class ClipboardCoordinator: ObservableObject {
@@ -26,11 +23,6 @@ final class ClipboardCoordinator: ObservableObject {
     @Published private(set) var historyItems: [ClipboardItem] = []
     @Published private(set) var deletedItemForUndo: ClipboardItem?
     @Published private(set) var showDeleteUndoToast = false
-
-    // MARK: - Internal cross-cutting invariant
-
-    /// Payloads manually suppressed by screenshot capture; consumed by addToHistory.
-    private(set) var suppressedClipboardPayloads = Set<ClipboardPayload>()
 
     // MARK: - Dependencies
 
@@ -90,12 +82,7 @@ final class ClipboardCoordinator: ObservableObject {
 
     // MARK: - History mutation
 
-    func addToHistory(_ item: ClipboardItem, source: HistorySource = .clipboard) {
-        if source == .clipboard, suppressedClipboardPayloads.remove(item.payload) != nil {
-            deleteAssets(for: item)
-            return
-        }
-
+    func addToHistory(_ item: ClipboardItem) {
         var item = item
         let replacedItems = historyItems.filter { $0.hasSameClipboardIdentity(as: item) }
         // Copying the same thing again keeps what was already worked out about it.
@@ -190,6 +177,7 @@ final class ClipboardCoordinator: ObservableObject {
         _ item: ClipboardItem,
         mode: ClipboardWriteMode = .sourceFormatting
     ) -> Bool {
+        clipboardMonitor.readUnrecordedChange()
         defer { clipboardMonitor.markCurrentChangeObserved() }
         pasteboard.clearContents()
         let wroteToPasteboard: Bool
@@ -208,8 +196,8 @@ final class ClipboardCoordinator: ObservableObject {
             } else {
                 wroteToPasteboard = false
             }
-        case let .fileURL(url):
-            wroteToPasteboard = pasteboard.writeObjects([url as NSURL])
+        case .fileURL:
+            wroteToPasteboard = pasteboard.writeObjects(item.fileURLs.map { $0 as NSURL })
         }
 
         if wroteToPasteboard {
@@ -220,10 +208,11 @@ final class ClipboardCoordinator: ObservableObject {
     }
 
     /// Replaces what's on the clipboard with just its text, so the next ⌘V pastes without formatting. Returns false
-    /// when the clipboard has no text. The rewrite isn't added to history: the formatted original is already there.
+    /// when the clipboard has no text. The rewrite isn't added to history: the formatted original is recorded first.
     @discardableResult
     func rewriteClipboardAsPlainText() -> Bool {
         guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return false }
+        clipboardMonitor.readUnrecordedChange()
         defer { clipboardMonitor.markCurrentChangeObserved() }
         pasteboard.clearContents()
         return pasteboard.setData(Data(text.utf8), forType: .string)
@@ -351,10 +340,12 @@ final class ClipboardCoordinator: ObservableObject {
         return provider
     }
 
-    /// Suppresses a payload without writing to the pasteboard (used by
-    /// writeImageDataToClipboard in AppState for screenshot capture results).
-    func suppressPayload(_ payload: ClipboardPayload) {
-        suppressedClipboardPayloads.insert(payload)
+    /// Copies a screenshot that is already in history.
+    func writeScreenshotToClipboard(_ pngData: Data) {
+        clipboardMonitor.readUnrecordedChange()
+        defer { clipboardMonitor.markCurrentChangeObserved() }
+        pasteboard.clearContents()
+        _ = pasteboard.setData(pngData, forType: .png)
     }
 
     // MARK: - Item operations
@@ -443,14 +434,5 @@ final class ClipboardCoordinator: ObservableObject {
 
     func reconcileIntelligenceVectors() {
         vectorStore.reconcile(liveItemIDs: Set(historyItems.map(\.id)))
-    }
-}
-
-// MARK: - HistorySource
-
-extension ClipboardCoordinator {
-    enum HistorySource {
-        case clipboard
-        case internalAction
     }
 }
