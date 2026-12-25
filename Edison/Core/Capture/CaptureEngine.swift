@@ -845,12 +845,15 @@ private final class RegionSelectionSession: NSObject {
         ) { [weak self] notification in
             let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             guard let app, app != .current, app.activationPolicy == .regular else { return }
-            MainActor.assumeIsolated { self?.takeKeyboard() }
+            // That app takes the keyboard just after this is posted.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self?.takeKeyboard() }
         }
     }
 
+    /// macOS may refuse to activate Edison over another app; the overlay is a non-activating panel, so it can become
+    /// key anyway.
     func takeKeyboard() {
-        guard let first = windows.first, !NSApp.isActive || !windows.contains(where: \.isKeyWindow) else { return }
+        guard let first = windows.first else { return }
         NSApp.activate(ignoringOtherApps: true)
         first.makeKeyAndOrderFront(nil)
     }
@@ -868,7 +871,7 @@ private final class RegionSelectionSession: NSObject {
         for screen in NSScreen.screens {
             let window = CaptureOverlayWindow(
                 contentRect: screen.frame,
-                styleMask: .borderless,
+                styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false,
                 screen: screen
@@ -877,6 +880,7 @@ private final class RegionSelectionSession: NSObject {
             // which pushes overlays for non-primary displays off-screen. Set the global frame directly.
             window.setFrame(screen.frame, display: false)
             window.level = .screenSaver
+            window.hidesOnDeactivate = false
             window.backgroundColor = .clear
             window.isOpaque = false
             window.hasShadow = false
@@ -1406,7 +1410,7 @@ private extension CGRect {
 
 /// A borderless window is never key unless it says so; the capture overlay has to be, or the first key press goes
 /// to whichever app was in front (#116).
-final class CaptureOverlayWindow: NSWindow {
+final class CaptureOverlayWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 }
