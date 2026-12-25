@@ -353,6 +353,16 @@ final class ClipboardCoordinator: ObservableObject {
         _ = pasteboard.setData(pngData, forType: .png)
     }
 
+    /// Publish the edited copy's PNG type immediately, without waiting for its encoder.
+    func writeScreenshotToClipboard(_ pngJob: ScreenshotPNGJob) -> Bool {
+        let item = NSPasteboardItem()
+        guard item.setDataProvider(pngJob, forTypes: [.png]) else { return false }
+        clipboardMonitor.readUnrecordedChange()
+        defer { clipboardMonitor.markCurrentChangeObserved() }
+        pasteboard.clearContents()
+        return pasteboard.writeObjects([item])
+    }
+
     // MARK: - Item operations
 
     func deleteItem(itemID: UUID) {

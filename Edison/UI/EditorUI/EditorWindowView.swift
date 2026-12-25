@@ -187,6 +187,7 @@ private struct EditorSessionView: View {
             appState.saveActiveScreenshot()
         }
         .keyboardShortcut("s", modifiers: .command)
+        .disabled(appState.editorExportInProgress)
         .help("Save as PNG (⌘S)")
     }
 
@@ -195,6 +196,7 @@ private struct EditorSessionView: View {
             commitPreviewIfNeeded()
             appState.keepActiveScreenshot()
         }
+        .disabled(appState.editorExportInProgress)
         .help("Add to Edison history without copying")
     }
 
@@ -213,6 +215,7 @@ private struct EditorSessionView: View {
             appState.copyActiveScreenshot()
         }
         .keyboardShortcut("c", modifiers: .command)
+        .disabled(appState.editorExportInProgress)
         .help("Copy to clipboard (⌘C) · Copy and close (⌘↩)")
     }
 
@@ -833,8 +836,7 @@ private struct EditorSessionView: View {
             switch (event.keyCode, characters) {
             case (36, _), (76, _):
                 commitPreviewIfNeeded()
-                appState.copyActiveScreenshot()
-                appState.requestEditorClose()
+                appState.copyActiveScreenshot(closeAfterwards: true)
                 return true
             case (_, "["):
                 apply(size: activeSize.stepped(by: -1))

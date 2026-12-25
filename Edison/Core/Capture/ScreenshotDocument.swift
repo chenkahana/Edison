@@ -822,9 +822,9 @@ final class ScreenshotSession: ObservableObject, Identifiable {
         lastNudge = (selectedAnnotationID, commitCount, historyIndex)
     }
 
-    func recordCommit(itemID: UUID?) {
+    func recordCommit(itemID: UUID?, snapshot: ScreenshotDocumentSnapshot? = nil) {
         committedItemID = itemID
-        committedSnapshot = currentSnapshot
+        committedSnapshot = snapshot ?? currentSnapshot
     }
 
     func duplicateForEditing() -> ScreenshotSession {
@@ -893,20 +893,16 @@ final class ScreenshotSession: ObservableObject, Identifiable {
         )
     }
 
-    func renderedPNGData() throws -> Data {
+    func makePNGInput() throws -> ScreenshotPNGJob.Input {
         // Nothing was drawn or cropped, so the capture is already the result.
         if currentSnapshot == .empty, draft.baseImageData.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
-            return draft.baseImageData
+            return .originalPNG(draft.baseImageData)
         }
-        guard let cgImage = renderedCGImage() else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        // Keep the point size so Retina captures paste at their on-screen size.
-        guard let data = ImageProcessing.pngData(cgImage, pointSize: visibleImageRect.standardized.size) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        return data
+        guard let cgImage = renderedCGImage() else { throw CocoaError(.fileWriteUnknown) }
+        return .raster(cgImage, pointSize: visibleImageRect.standardized.size)
     }
+
+    func renderedPNGData() throws -> Data { try makePNGInput().encode() }
 
     func renderedImage() -> NSImage? {
         guard let cgImage = renderedCGImage() else { return nil }
