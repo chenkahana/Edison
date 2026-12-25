@@ -3,6 +3,7 @@ name: Audit replay
 on:
   push:
     branches: [test/audit-replay]
+    paths: [replay/**]
 permissions:
   contents: read
 jobs:
