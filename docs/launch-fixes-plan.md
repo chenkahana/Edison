@@ -21,8 +21,8 @@ A group starts when the one before it is done. Any test that fails sends its gro
 | 3 | Capture sessions | #157 #172 #173 #174 #194 | Overlay lifetime and screen coordinates in `CaptureEngine` | ☑ | ☑ | ☑ |
 | 4 | Editor safety | #158 #164 #165 | Unsaved work and redaction | ☑ | ☑ | ☑ |
 | 5 | Image size and speed | #167 #171 #175 #193 | One image pipeline, off the main thread | ☑ | ☑ | ☑ |
-| 6 | Hub and pasting | #180 #183 #184 #188 #189 | Keyboard, focus and paste target | ☑ | ☐ | ☐ |
-| 7 | Search | #176 #177 | One text-matching rule | ☑ | ☐ | ☐ |
+| 6 | Hub and pasting | #180 #183 #184 #188 #189 | Keyboard, focus and paste target | ☑ | ☑ | ☑ |
+| 7 | Search | #176 #177 | One text-matching rule | ☑ | ☑ | ☑ |
 | 8 | App and release | #181 #185 #186 | Launch, sandbox access and entitlements | ☐ | ☐ | ☐ |
 
 Groups 1 to 4 and #180 and #181 hold every launch blocker, so they matter most if time runs short.

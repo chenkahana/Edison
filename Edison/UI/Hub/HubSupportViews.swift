@@ -223,6 +223,8 @@ struct HubMessageBanner: View {
         let handler: () -> Void
     }
 
+    static let maxWidth: CGFloat = 420
+
     let message: String
     var actions: [Action] = []
     let dismiss: () -> Void
@@ -245,6 +247,7 @@ struct HubMessageBanner: View {
                 .font(HubTheme.TypeRamp.size12Semibold)
                 .foregroundStyle(HubTheme.accentBrand)
                 .buttonStyle(.plain)
+                .fixedSize()
             }
             Button(action: dismiss) {
                 Image(systemName: "xmark")
@@ -255,12 +258,14 @@ struct HubMessageBanner: View {
         }
         .padding(.horizontal, HubTheme.Space.x5)
         .padding(.vertical, HubTheme.Space.x3)
-        .frame(maxWidth: 420)
+        .frame(maxWidth: Self.maxWidth)
         .background(
             Capsule(style: .continuous)
                 .fill(HubTheme.cardFill)
                 .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
         )
+        // Over other apps' windows the card color alone is see-through.
+        .background(.thickMaterial, in: Capsule(style: .continuous))
         .overlay(
             Capsule(style: .continuous)
                 .strokeBorder(HubTheme.glassStroke, lineWidth: 1)
