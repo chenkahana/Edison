@@ -1,5 +1,6 @@
 # 5120x2880 at 1x. A: automatic capture (#175). B: edited Copy (#199). C: edited Copy, then paste at once. D: edited Save (#199)
 cd ~/t; . ./lib.sh; . ./proof.sh
+img(){ [ "$(q "len(imgs)>$1")" = True ] && echo "$D/images/$(q "imgs[$1]['imagePath']")"; }
 note(){ ./drive key 1 cto; sleep 2.5; ./drive key 3; sleep 6; ./drive key 17; sleep .3; ./click2 2540 1010 1 >/dev/null; sleep .6; ./drive type NOTE; sleep .4; ./drive key 36; sleep .8; }
 sha(){ shasum "$(img 0)" 2>/dev/null | cut -c1-6; }
 ./px move 1500 900; fresh; echo "$V r$R idle ms: $(./px lag 5)"

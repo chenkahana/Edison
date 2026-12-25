@@ -11,7 +11,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: recovery-pause, w: 2880, h: 1800, hidpi: 1}
+          - {name: edited-5k, w: 5120, h: 2880, hidpi: 0}
+          - {name: memory, w: 5120, h: 2880, hidpi: 0}
           - {name: functional, w: 2880, h: 1800, hidpi: 1}
     name: ${{ matrix.name }}
     runs-on: macos-15
