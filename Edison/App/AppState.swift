@@ -305,7 +305,13 @@ final class AppState: ObservableObject {
             let screen = NSScreen.screens.first {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
             }
-            self.captureThumbnail.show(pngData: pngData, fileName: session.draft.fileNameHint, on: screen, fadeIn: fadeIn) { [weak self] in
+            self.captureThumbnail.show(
+                pngData: pngData,
+                image: session.decodedImage,
+                fileName: session.draft.fileNameHint,
+                on: screen,
+                fadeIn: fadeIn
+            ) { [weak self] in
                 // A click on the thumbnail carries it from the thumbnail's frame to the editor canvas.
                 self?.captureCoordinator.openEditor(for: session.duplicateForEditing(), from: .thumbnail)
             }
@@ -318,6 +324,7 @@ final class AppState: ObservableObject {
             // Clicks on the landing spot retarget the carrier; a right swipe takes the thumbnail from the carrier.
             self.captureThumbnail.hold(
                 pngData: pngData,
+                image: session.decodedImage,
                 fileName: session.draft.fileNameHint,
                 on: screen,
                 onOpen: { [weak self] in

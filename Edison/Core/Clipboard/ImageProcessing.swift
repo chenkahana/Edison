@@ -27,6 +27,29 @@ enum ImageProcessing {
         }
     }
 
+    /// Decodes now, on the calling thread. An image straight from ImageIO is decoded again whenever it is drawn, on
+    /// the main thread, so this one holds the same pixels without ImageIO behind them.
+    nonisolated static func decodedImage(from data: Data) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, uncached),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, uncached),
+              let colorSpace = image.colorSpace,
+              let pixels = image.dataProvider?.data,
+              let provider = CGDataProvider(data: pixels) else { return nil }
+        return CGImage(
+            width: image.width,
+            height: image.height,
+            bitsPerComponent: image.bitsPerComponent,
+            bitsPerPixel: image.bitsPerPixel,
+            bytesPerRow: image.bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: image.bitmapInfo,
+            provider: provider,
+            decode: image.decode,
+            shouldInterpolate: image.shouldInterpolate,
+            intent: image.renderingIntent
+        )
+    }
+
     /// PNG data that pastes at `pointSize`; without one, a point is a pixel.
     nonisolated static func pngData(_ image: CGImage, pointSize: CGSize? = nil) -> Data? {
         let rep = NSBitmapImageRep(cgImage: image)

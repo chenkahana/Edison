@@ -701,7 +701,10 @@ final class ScreenshotSession: ObservableObject, Identifiable {
     private static let ciContext = CIContext()
     private var pixelatedCache: [Int: CGImage] = [:]
 
-    private(set) lazy var baseImage: NSImage? = NSImage(data: draft.baseImageData)
+    /// The capture, already decoded: decoding a 5K PNG on the main thread takes about half a second. Weak, so the
+    /// pixels go when nothing shows them.
+    weak var decodedImage: NSImage?
+    private(set) lazy var baseImage: NSImage? = decodedImage ?? NSImage(data: draft.baseImageData)
     private(set) lazy var baseCGImage: CGImage? = baseImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
     private(set) lazy var canvasSize: CGSize = baseImage?.size ?? .zero
 
@@ -825,12 +828,14 @@ final class ScreenshotSession: ObservableObject, Identifiable {
     }
 
     func duplicateForEditing() -> ScreenshotSession {
-        ScreenshotSession(
+        let copy = ScreenshotSession(
             draft: draft,
             initialSnapshot: currentSnapshot,
             committedItemID: committedItemID,
             committedSnapshot: committedSnapshot
         )
+        copy.decodedImage = decodedImage
+        return copy
     }
 
     // MARK: - Rendering

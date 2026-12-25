@@ -91,6 +91,18 @@ struct ImageProcessingTests {
         #expect(ImageProcessing.prepareImagePayload(from: Data("hello".utf8)) == nil)
     }
 
+    @Test("Decoding ahead of time keeps every pixel, and nothing is left to decode")
+    func decodedAhead() throws {
+        let data = try #require(ImageProcessing.pngData(try makeImage(300, 200)))
+        let direct = try #require(NSBitmapImageRep(data: data)?.cgImage)
+        let decoded = try #require(ImageProcessing.decodedImage(from: data))
+        #expect(decoded.width == 300 && decoded.height == 200)
+        #expect(decoded.bitsPerComponent == direct.bitsPerComponent)
+        #expect(decoded.colorSpace == direct.colorSpace)
+        #expect(ImageProcessing.pngData(decoded) == ImageProcessing.pngData(direct))
+        #expect(ImageProcessing.decodedImage(from: Data("hello".utf8)) == nil)
+    }
+
     @MainActor
     @Test("A Retina capture keeps its size in points, and isn't encoded again without edits")
     func retinaCapture() throws {

@@ -892,6 +892,7 @@ private final class RegionSelectionSession: NSObject {
             window.backgroundColor = .clear
             window.isOpaque = false
             window.hasShadow = false
+            window.animationBehavior = .none
             window.ignoresMouseEvents = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
