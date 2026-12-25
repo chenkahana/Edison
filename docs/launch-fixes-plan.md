@@ -18,7 +18,7 @@ A group starts when the one before it is done. Any test that fails sends its gro
 |---|---|---|---|---|---|---|
 | 1 | Recording what you copy | #159 #160 #161 #169 #178 #182 #191 #192 | One rewrite of how `ClipboardMonitor` reads a change | ☑ | ☑ | ☑ |
 | 2 | Keeping history intact | #162 #166 #168 #170 | One item lifecycle in `ClipboardCoordinator` | ☑ | ☑ | ☑ |
-| 3 | Capture sessions | #157 #172 #173 #174 #194 | Overlay lifetime and screen coordinates in `CaptureEngine` | ☐ | ☐ | ☐ |
+| 3 | Capture sessions | #157 #172 #173 #174 #194 | Overlay lifetime and screen coordinates in `CaptureEngine` | ☑ | ☐ | ☐ |
 | 4 | Editor safety | #158 #164 #165 | Unsaved work and redaction | ☐ | ☐ | ☐ |
 | 5 | Image size and speed | #167 #171 #175 #193 | One image pipeline, off the main thread | ☐ | ☐ | ☐ |
 | 6 | Hub and pasting | #180 #183 #184 #188 #189 | Keyboard, focus and paste target | ☐ | ☐ | ☐ |
@@ -76,3 +76,18 @@ Groups 1 to 4 and #180 and #181 hold every launch blocker, so they matter most i
 **Safety of the image cleanup:** it is skipped when no items were loaded, so a history that failed to load can't cost anyone their images. It also leaves files from the last hour alone.
 
 **Tests:** copy again with favorite and two collections; an aged item removed by a new copy; undo in the same position in a collection; quit during the undo window; cleanup keeps used and recent files, and does nothing for an empty history.
+
+---
+
+## Group 3: Capture sessions
+
+| Issue | Design |
+|---|---|
+| #157 | While a selection is open, every capture shortcut and menu item is ignored, and gives the open selection the keyboard. Only the selection blocks; a slow screenshot after it can't lock capture. |
+| #172 | Window and display frames from ScreenCaptureKit are measured from the top left. Convert them to AppKit's bottom-left coordinates before finding the display, its scale and the start of the animation. |
+| #173 | A new capture first closes the thumbnail, then waits 60 ms for the screen to redraw. The thumbnail's screenshot is already in history. |
+| #173 | A thumbnail that is sliding out closes only itself, not a newer one. |
+| #174 | Remember the previous area relative to its display. Reuse only the part that still fits, and treat the area as gone when its display is. |
+| #194 | If a regular app becomes active while a selection is open, the selection takes the keyboard back. The system prompt isn't a regular app, so it is left alone. |
+
+**Tests:** the coordinate conversions, on main and secondary displays; the remembered area after the display moves, shrinks and disappears. The overlay, the thumbnail and the keyboard need the running app, so those are checked in the virtual machine.
