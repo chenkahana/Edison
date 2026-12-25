@@ -157,6 +157,9 @@ final class AppState: ObservableObject {
     private(set) var lastActiveApp: NSRunningApplication?
     private var pasteBackTargetApp: NSRunningApplication?
     private(set) var isPasteInFlight = false
+    /// Where the last deleted item sat in each collection, by collection ID.
+    private var collectionPositionsForUndo: [UUID: Int] = [:]
+    private var retentionTimer: Timer?
     private var activeAppObserver: NSObjectProtocol?
     private var shortcutActionRequestObserver: NSObjectProtocol?
 
@@ -246,11 +249,30 @@ final class AppState: ObservableObject {
         intelligence.applyUpdate = { [weak self] itemID, update in
             self?.clipboardCoordinator.updateIntelligence(itemID: itemID, update)
         }
+        coordinator.onItemsReplaced = { [weak self] replacedIDs, newID in
+            guard let self else { return }
+            for index in self.collections.indices {
+                guard let position = self.collections[index].itemIDs.firstIndex(where: replacedIDs.contains) else { continue }
+                self.collections[index].itemIDs[position] = newID
+                self.collections[index].itemIDs.removeAll(where: replacedIDs.contains)
+            }
+        }
         coordinator.onItemDeleted = { [weak self] itemID in
             guard let self else { return }
-            for idx in self.collections.indices {
-                self.collections[idx].itemIDs.removeAll { $0 == itemID }
+            self.collectionPositionsForUndo = [:]
+            for index in self.collections.indices {
+                guard let position = self.collections[index].itemIDs.firstIndex(of: itemID) else { continue }
+                self.collectionPositionsForUndo[self.collections[index].id] = position
+                self.collections[index].itemIDs.removeAll { $0 == itemID }
             }
+        }
+        coordinator.onDeleteUndone = { [weak self] itemID in
+            guard let self else { return }
+            for (collectionID, position) in self.collectionPositionsForUndo {
+                guard let index = self.collections.firstIndex(where: { $0.id == collectionID }) else { continue }
+                self.collections[index].itemIDs.insert(itemID, at: min(position, self.collections[index].itemIDs.count))
+            }
+            self.collectionPositionsForUndo = [:]
         }
 
         // Wire capture coordinator closures (closures reference self, safe now).
@@ -352,7 +374,7 @@ final class AppState: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.clipboardCoordinator.setHistoryItems(loadedItems)
-                self.clipboardCoordinator.reconcileRepresentationStore()
+                self.clipboardCoordinator.reconcileStoredFiles()
                 self.clipboardCoordinator.reconcileIntelligenceVectors()
                 self.collections = loadedCollections
                 // Applies retention while the app wasn't running, not just when settings are saved.
@@ -362,6 +384,13 @@ final class AppState: ObservableObject {
                 self.intelligence.start()
             }
         }
+
+        // Copies also apply the age limit; this covers a Mac left alone. An overdue timer fires on wake.
+        let retentionTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clipboardCoordinator.trimHistoryToSettingsLimit() }
+        }
+        retentionTimer.tolerance = 300
+        self.retentionTimer = retentionTimer
 
         hotKeyCenter.updateHandler { [weak self] action in
             Task { @MainActor in
@@ -399,6 +428,7 @@ final class AppState: ObservableObject {
 
     /// Writes any history save still waiting in `HistoryStore` before the app quits.
     func flushHistory() {
+        clipboardCoordinator.finishPendingDelete()
         historyStore.flush()
     }
 
@@ -418,6 +448,7 @@ final class AppState: ObservableObject {
     // mid-session (e.g. during unit tests).
     deinit {
         // Coordinator handles clipboardMonitor.stop() in its own cleanup.
+        retentionTimer?.invalidate()
         if let shortcutActionRequestObserver {
             NotificationCenter.default.removeObserver(shortcutActionRequestObserver)
         }

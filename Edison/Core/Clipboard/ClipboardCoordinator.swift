@@ -90,23 +90,21 @@ final class ClipboardCoordinator: ObservableObject {
             item.intelligence = earlier.intelligence
             vectorStore.copy(from: earlier.id, to: item.id)
         }
+        if !replacedItems.isEmpty {
+            item.isFavorite = item.isFavorite || replacedItems.contains(where: \.isFavorite)
+            onItemsReplaced?(Set(replacedItems.map(\.id)), item.id)
+        }
         historyItems.removeAll { $0.hasSameClipboardIdentity(as: item) }
         replacedItems.filter { $0.id != item.id }.forEach(deleteAssets)
         historyItems.insert(item, at: 0)
 
-        let limit = historyLimit()
-        if historyItems.count > limit {
-            let excess = historyItems.suffix(historyItems.count - limit)
-            excess.forEach(deleteAssets)
-            historyItems.removeLast(historyItems.count - limit)
-        }
-
-        let liveItemIDs = Set(historyItems.map(\.id))
-        onHistoryChanged?(liveItemIDs)
-
+        removeItemsPastLimits()
         persistHistory()
         onItemAdded?(item)
     }
+
+    /// Called when a new copy takes the place of identical items, so collections can follow it.
+    var onItemsReplaced: ((_ replacedIDs: Set<UUID>, _ newID: UUID) -> Void)?
 
     /// Called after an item lands in history, for on-device analysis to pick it up.
     var onItemAdded: ((ClipboardItem) -> Void)?
@@ -138,12 +136,19 @@ final class ClipboardCoordinator: ObservableObject {
     var onPersistRequested: (() -> Void)?
 
     func trimHistoryToSettingsLimit() {
+        if removeItemsPastLimits() { persistHistory() }
+    }
+
+    @discardableResult
+    private func removeItemsPastLimits() -> Bool {
         let expired = itemsToRemove(historyLimit: historyLimit(), retentionDays: retentionDays())
-        guard !expired.isEmpty else { return }
-        let expiredIDs = Set(expired.map(\.id))
-        expired.forEach(deleteAssets)
-        historyItems.removeAll { expiredIDs.contains($0.id) }
-        persistHistory()
+        if !expired.isEmpty {
+            let expiredIDs = Set(expired.map(\.id))
+            expired.forEach(deleteAssets)
+            historyItems.removeAll { expiredIDs.contains($0.id) }
+        }
+        onHistoryChanged?(Set(historyItems.map(\.id)))
+        return !expired.isEmpty
     }
 
     /// How many items the given history limit and retention would remove right now, without removing
@@ -376,11 +381,26 @@ final class ClipboardCoordinator: ObservableObject {
     /// Called by AppState so it can remove the deleted item from collections.
     var onItemDeleted: ((UUID) -> Void)?
 
+    /// Called by AppState so it can put a restored item back in its collections.
+    var onDeleteUndone: ((UUID) -> Void)?
+
+    /// Ends the undo window now, so quitting inside it doesn't leave the deleted item's files behind.
+    func finishPendingDelete() {
+        guard let item = deletedItemForUndo else { return }
+        undoTimer?.invalidate()
+        undoTimer = nil
+        deleteAssets(for: item)
+        representationStore.waitUntilIdle()
+        deletedItemForUndo = nil
+        showDeleteUndoToast = false
+    }
+
     func undoDelete() {
         guard let item = deletedItemForUndo else { return }
         undoTimer?.invalidate()
         undoTimer = nil
         historyItems.insert(item, at: 0)
+        onDeleteUndone?(item.id)
         persistHistory()
         deletedItemForUndo = nil
         showDeleteUndoToast = false
@@ -419,8 +439,9 @@ final class ClipboardCoordinator: ObservableObject {
         historyItems = items
     }
 
-    func reconcileRepresentationStore() {
+    func reconcileStoredFiles() {
         representationStore.reconcile(items: historyItems)
+        ImageStore.reconcile(items: historyItems)
     }
 
     private func deleteAssets(for item: ClipboardItem) {

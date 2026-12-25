@@ -61,6 +61,32 @@ enum ImageStore {
         try? FileManager.default.removeItem(at: url)
     }
 
+    /// Removes image files no item refers to. Does nothing for an empty history, which may be one that failed to load,
+    /// and leaves recent files alone, since a new capture may not be in `items` yet.
+    static func reconcile(items: [ClipboardItem], in directory: URL = imagesDirectoryURL, now: Date = .now) {
+        guard !items.isEmpty else { return }
+        var livePaths = Set<String>()
+        for case let .image(image) in items.map(\.payload) {
+            livePaths.formUnion([image.imagePath, image.thumbnailPath])
+        }
+        DispatchQueue.global(qos: .utility).async {
+            removeFiles(notIn: livePaths, from: directory, olderThan: now.addingTimeInterval(-3600))
+        }
+    }
+
+    static func removeFiles(notIn livePaths: Set<String>, from directory: URL, olderThan cutoff: Date) {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        for file in files where file.pathExtension == "png" && !livePaths.contains(file.lastPathComponent) {
+            guard let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  modified < cutoff else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
+    }
+
     /// Called during Codable migration: persists inline Data blobs to disk and returns the new paths.
     static func migrate(imageData: Data, thumbnailData: Data) throws -> (imagePath: String, thumbnailPath: String) {
         let id = UUID()
