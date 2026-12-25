@@ -429,6 +429,7 @@ final class AppState: ObservableObject {
 
     /// Writes any history save still waiting in `HistoryStore` before the app quits.
     func flushHistory() {
+        captureCoordinator.saveUnsavedEdits()
         clipboardCoordinator.finishPendingDelete()
         historyStore.flush()
     }
@@ -715,6 +716,7 @@ final class AppState: ObservableObject {
             closeEditorImmediately()
             return
         }
+        activeScreenshotSession.commitTextDraft(style: settings.editor.defaultStyle)
         if activeScreenshotSession.hasUnsavedChanges {
             showEditorDiscardAlert = true
             return

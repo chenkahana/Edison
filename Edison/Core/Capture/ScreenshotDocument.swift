@@ -657,6 +657,14 @@ struct ScreenshotDocumentSnapshot: Equatable {
     static let empty = ScreenshotDocumentSnapshot(cropRect: nil, annotations: [])
 }
 
+/// Text being typed on the canvas, before it becomes an annotation.
+struct ScreenshotTextDraft: Equatable {
+    /// Top-left of the text in image coordinates.
+    var topLeft: CGPoint
+    var text: String
+    var editingID: UUID?
+}
+
 @MainActor
 final class ScreenshotSession: ObservableObject, Identifiable {
     let id: UUID
@@ -665,6 +673,7 @@ final class ScreenshotSession: ObservableObject, Identifiable {
     @Published private(set) var history: [ScreenshotDocumentSnapshot]
     @Published private(set) var historyIndex: Int
     @Published var selectedAnnotationID: UUID?
+    @Published var textDraft: ScreenshotTextDraft?
     @Published private(set) var committedItemID: UUID?
 
     private var committedSnapshot: ScreenshotDocumentSnapshot?
@@ -720,6 +729,42 @@ final class ScreenshotSession: ObservableObject, Identifiable {
         history = next
         historyIndex = history.count - 1
         commitCount += 1
+    }
+
+    /// Turns the text being typed into an annotation, or updates the one being edited.
+    func commitTextDraft(style: AnnotationStyleSettings) {
+        guard let draft = textDraft else { return }
+        textDraft = nil
+        let text = draft.text
+        let isBlank = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        var snapshot = currentSnapshot
+        if let editingID = draft.editingID,
+           let index = snapshot.annotations.firstIndex(where: { $0.id == editingID }) {
+            if isBlank {
+                snapshot.annotations.remove(at: index)
+                selectedAnnotationID = nil
+            } else {
+                snapshot.annotations[index].text = text
+                snapshot.annotations[index].rect.size = ScreenshotAnnotationRenderer.textSize(
+                    text,
+                    fontSize: snapshot.annotations[index].fontSize
+                )
+            }
+        } else {
+            guard !isBlank else { return }
+            let height = ScreenshotAnnotationRenderer.textSize(text, fontSize: style.fontSize).height
+            let annotation = ScreenshotAnnotation.text(
+                text,
+                origin: CGPoint(x: draft.topLeft.x, y: draft.topLeft.y - height),
+                style: style
+            )
+            snapshot.annotations.append(annotation)
+            selectedAnnotationID = annotation.id
+        }
+        if snapshot != currentSnapshot {
+            commit(snapshot: snapshot)
+        }
     }
 
     func undo() {
@@ -822,6 +867,8 @@ final class ScreenshotSession: ObservableObject, Identifiable {
                 kCIInputCenterKey: CIVector(x: 0, y: 0)
             ])
             .cropped(to: input.extent)
+            // Solid, or the original would show through where the image is transparent.
+            .composited(over: CIImage(color: .white).cropped(to: input.extent))
         guard let rendered = Self.ciContext.createCGImage(output, from: input.extent) else { return nil }
         pixelatedCache[key] = rendered
         return rendered

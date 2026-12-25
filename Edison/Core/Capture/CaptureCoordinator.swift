@@ -222,6 +222,7 @@ final class CaptureCoordinator: ObservableObject {
                 captureRect: rect
             )
             let session = ScreenshotSession(draft: draft)
+            saveUnsavedEdits()
 
             let copies = settings.capture.defaultResult == .copyAndOpenEditor
             if settings.capture.openEditorAfterCapture {
@@ -257,7 +258,17 @@ final class CaptureCoordinator: ObservableObject {
         }
     }
 
-    func openEditor(for session: ScreenshotSession, from source: CarrierSource = .none) {
+    func openEditor(for requestedSession: ScreenshotSession, from source: CarrierSource = .none) {
+        var session = requestedSession
+        if let open = activeScreenshotSession, open !== session {
+            open.commitTextDraft(style: currentSettings().editor.defaultStyle)
+            if open.id == session.id, open.hasUnsavedChanges {
+                // The same capture is already open with edits; reopening it must not start over.
+                session = open
+            } else {
+                saveUnsavedEdits()
+            }
+        }
         activeScreenshotSession = session
         lastScreenshotSession = session.duplicateForEditing()
         // A click on the held thumbnail while the carrier is still landing: the carrier keeps its current
@@ -498,6 +509,20 @@ final class CaptureCoordinator: ObservableObject {
         guard persistAndCopy(session, copyToClipboard: copyToClipboard) else { return }
         if currentSettings().editor.closeAfterCopySave {
             closeEditor()
+        }
+    }
+
+    /// Puts the open screenshot's unsaved edits in history before it is replaced or Edison quits. They become a new
+    /// item, because nobody asked for the original to be overwritten.
+    func saveUnsavedEdits() {
+        guard let session = activeScreenshotSession else { return }
+        session.commitTextDraft(style: currentSettings().editor.defaultStyle)
+        guard session.hasUnsavedChanges else { return }
+        do {
+            let item = try persistScreenshotImage(try session.renderedPNGData(), existingItemID: nil)
+            session.recordCommit(itemID: item.id)
+        } catch {
+            Log.capture.error("Couldn't save unsaved edits – \(error.localizedDescription)")
         }
     }
 
