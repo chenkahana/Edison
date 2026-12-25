@@ -17,7 +17,7 @@ A group starts when the one before it is done. Any test that fails sends its gro
 | # | Group | Issues | Why together | Plan | Build | Test |
 |---|---|---|---|---|---|---|
 | 1 | Recording what you copy | #159 #160 #161 #169 #178 #182 #191 #192 | One rewrite of how `ClipboardMonitor` reads a change | ☑ | ☑ | ☑ |
-| 2 | Keeping history intact | #162 #166 #168 #170 | One item lifecycle in `ClipboardCoordinator` | ☑ | ☐ | ☐ |
+| 2 | Keeping history intact | #162 #166 #168 #170 | One item lifecycle in `ClipboardCoordinator` | ☑ | ☑ | ☑ |
 | 3 | Capture sessions | #157 #172 #173 #174 #194 | Overlay lifetime and screen coordinates in `CaptureEngine` | ☐ | ☐ | ☐ |
 | 4 | Editor safety | #158 #164 #165 | Unsaved work and redaction | ☐ | ☐ | ☐ |
 | 5 | Image size and speed | #167 #171 #175 #193 | One image pipeline, off the main thread | ☐ | ☐ | ☐ |
