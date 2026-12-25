@@ -20,7 +20,7 @@ A group starts when the one before it is done. Any test that fails sends its gro
 | 2 | Keeping history intact | #162 #166 #168 #170 | One item lifecycle in `ClipboardCoordinator` | ☑ | ☑ | ☑ |
 | 3 | Capture sessions | #157 #172 #173 #174 #194 | Overlay lifetime and screen coordinates in `CaptureEngine` | ☑ | ☑ | ☑ |
 | 4 | Editor safety | #158 #164 #165 | Unsaved work and redaction | ☑ | ☑ | ☑ |
-| 5 | Image size and speed | #167 #171 #175 #193 | One image pipeline, off the main thread | ☐ | ☐ | ☐ |
+| 5 | Image size and speed | #167 #171 #175 #193 | One image pipeline, off the main thread | ☑ | ☐ | ☐ |
 | 6 | Hub and pasting | #180 #183 #184 #188 #189 | Keyboard, focus and paste target | ☐ | ☐ | ☐ |
 | 7 | Search | #176 #177 | One text-matching rule | ☐ | ☐ | ☐ |
 | 8 | App and release | #181 #185 #186 | Launch, sandbox access and entitlements | ☐ | ☐ | ☐ |
@@ -106,3 +106,18 @@ Groups 1 to 4 and #180 and #181 hold every launch blocker, so they matter most i
 | #164 | The pixelated image is drawn on white, so a redaction is always solid, in the editor and in the export. |
 
 **Tests:** replace with edits, without edits and with half-typed text; edit the same capture again; quit with edits; redact black text on a transparent image and check every pixel under it is opaque and none show the text's edges.
+
+---
+
+## Group 5: Image size and speed
+
+| Issue | Design |
+|---|---|
+| #167 | Store the original pixels. A copied PNG is saved byte for byte; other formats become a full-size PNG. Previews already use a separate 200 px copy, and recognition reads its own reduced copy, so nothing else needs the smaller image. History takes more disk space for large images. |
+| #171 | Write the display's scale into each capture, so a 400×300 pt area is 400×300 pt when pasted. This also makes the editor's sizes and pixelation correct on Retina. |
+| #175 | Encode an area capture off the main thread. A capture with no annotations and no crop is stored as it is, without a second encode. Previews are made straight from the file data instead of decoding the full image several times. |
+| #193 | Release image buffers right after each copy and each analysis. Then measure before and after with on-device intelligence on and off, to see what is left and why. |
+
+**Limit:** saving an annotated screenshot still encodes on the main thread, because it happens on an explicit Save or Copy that needs the result at once.
+
+**Tests:** a 5120×2880 PNG comes back byte for byte; a TIFF with 1× and 2× versions keeps the larger one; a rotated photo is stored upright; point size survives; an unedited capture isn't encoded again; preview size.
