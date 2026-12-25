@@ -5,7 +5,7 @@ import Testing
 @testable import Edison
 
 /// history.json is the user's whole clipboard history, so loading must never lose it silently:
-/// older formats stay readable and an unreadable file is set aside, not overwritten.
+/// older formats stay readable and an unreadable file is not overwritten.
 struct HistoryStoreTests {
     private let stamp = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -74,21 +74,68 @@ struct HistoryStoreTests {
         #expect(collections.isEmpty)
     }
 
-    @Test("An unreadable file is set aside as history.corrupt.json and the app starts empty")
-    func corruptFileIsQuarantined() throws {
+    @Test("Malformed history stays in place even when a save was requested before loading")
+    func malformedFileIsPreserved() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
-
         let original = directory.appendingPathComponent("history.json")
         let garbage = Data("this is not json".utf8)
         try garbage.write(to: original)
+        let store = HistoryStore(storageDirectory: directory)
+        store.save(items: [makeTextItem("new copy")], collections: [])
+        store.flush()
 
-        let (items, collections) = HistoryStore(storageDirectory: directory).load()
-        #expect(items.isEmpty)
-        #expect(collections.isEmpty)
-        #expect(!FileManager.default.fileExists(atPath: original.path))
-        let kept = try Data(contentsOf: directory.appendingPathComponent("history.corrupt.json"))
-        #expect(kept == garbage)
+        let loaded = store.loadWithHealth()
+        #expect(loaded.health == .unreadable)
+        #expect(loaded.items.isEmpty)
+        #expect(try Data(contentsOf: original) == garbage)
+    }
+
+    @Test("A single unknown payload does not empty history or discard the original snapshot")
+    func unknownPayloadKeepsOtherItems() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.json")
+        let first = makeTextItem("before")
+        let bad = makeTextItem("unknown")
+        let last = makeTextItem("after")
+        let collection = ItemCollection(name: "Kept", accentHex: "#FF9400", itemIDs: [first.id, bad.id, last.id])
+        let store = HistoryStore(storageDirectory: directory)
+        store.save(items: [first, bad, last], collections: [collection])
+        store.flush()
+
+        let bytes = try Data(contentsOf: url)
+        let root = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+        var patched = root
+        var items = try #require(root["items"] as? [[String: Any]])
+        items[1]["payload"] = ["futureKind": [:] as [String: String]]
+        patched["items"] = items
+        let partlyUnreadable = try JSONSerialization.data(withJSONObject: patched)
+        try partlyUnreadable.write(to: url)
+
+        let restarted = HistoryStore(storageDirectory: directory)
+        let recovered = restarted.loadWithHealth()
+        #expect(recovered.health == .partial)
+        #expect(recovered.items.map(\.id) == [first.id, last.id])
+        #expect(recovered.collections == [collection])
+        restarted.save(items: recovered.items, collections: recovered.collections)
+        restarted.flush()
+        #expect(try Data(contentsOf: url) == partlyUnreadable)
+    }
+
+    @Test("An unreadable history path is not overwritten by the next save")
+    func unreadableFileIsPreserved() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.json")
+        let missing = directory.appendingPathComponent("unavailable-volume.json")
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: missing)
+
+        let store = HistoryStore(storageDirectory: directory)
+        #expect(store.loadWithHealth().health == .unreadable)
+        store.save(items: [makeTextItem("new copy")], collections: [])
+        store.flush()
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: url.path) == missing.path)
     }
 
     @Test("Async load delivers the saved history")

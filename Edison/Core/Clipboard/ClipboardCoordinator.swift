@@ -51,6 +51,9 @@ final class ClipboardCoordinator: ObservableObject {
     // Provides the current age-based retention from AppSettings; nil keeps items forever.
     var retentionDays: () -> Int? = { nil }
 
+    // Recovery sessions must not modify sidecars referenced by the preserved history file.
+    var preservesStoredAssets = false
+
     // MARK: - Private state
 
     private var undoTimer: Timer?
@@ -101,7 +104,7 @@ final class ClipboardCoordinator: ObservableObject {
         // Copying the same thing again keeps what was already worked out about it.
         if item.intelligence == nil, let earlier = replacedItems.first(where: { $0.intelligence != nil }) {
             item.intelligence = earlier.intelligence
-            vectorStore.copy(from: earlier.id, to: item.id)
+            if !preservesStoredAssets { vectorStore.copy(from: earlier.id, to: item.id) }
         }
         historyItems.removeAll { $0.hasSameClipboardIdentity(as: item) }
         replacedItems.filter { $0.id != item.id }.forEach(deleteAssets)
@@ -433,6 +436,7 @@ final class ClipboardCoordinator: ObservableObject {
     }
 
     private func deleteAssets(for item: ClipboardItem) {
+        guard !preservesStoredAssets else { return }
         if case let .image(imageData) = item.payload {
             ImageStore.delete(relativePath: imageData.imagePath)
             ImageStore.delete(relativePath: imageData.thumbnailPath)
