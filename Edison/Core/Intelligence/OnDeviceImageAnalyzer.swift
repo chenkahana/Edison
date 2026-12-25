@@ -84,6 +84,7 @@ enum OnDeviceImageAnalyzer {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCache: false,
             kCGImageSourceThumbnailMaxPixelSize: maximumPixelSize
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)

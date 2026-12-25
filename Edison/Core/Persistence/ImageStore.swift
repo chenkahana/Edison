@@ -14,9 +14,19 @@ enum ImageStore {
 
     /// Writes image data to disk and returns the relative filename.
     static func save(imageData: Data, id: UUID) throws -> String {
+        try save(id: id) { try imageData.write(to: $0) }
+    }
+
+    /// Lets `write` create the image file and returns its relative filename. An image already saved under `id` is
+    /// replaced only once the new file is complete.
+    static func save(id: UUID, write: (URL) throws -> Void) throws -> String {
         let filename = "\(id.uuidString).png"
+        let partial = imagesDirectoryURL.appendingPathComponent("\(UUID().uuidString)-partial.png")
+        defer { try? FileManager.default.removeItem(at: partial) }
+        try write(partial)
         let url = imagesDirectoryURL.appendingPathComponent(filename)
-        try imageData.write(to: url, options: .atomic)
+        guard rename(partial.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        pixelSizeCache.removeObject(forKey: filename as NSString)
         return filename
     }
 

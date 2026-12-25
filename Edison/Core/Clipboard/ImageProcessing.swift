@@ -5,18 +5,19 @@ import OSLog
 
 enum ImageProcessing {
     static let thumbnailPixelSize = 200
+    /// Decoded pixels are used once, so ImageIO shouldn't keep them.
+    nonisolated private static var uncached: CFDictionary { [kCGImageSourceShouldCache: false] as CFDictionary }
 
     /// Saves an image at its original size, plus a small copy for previews.
     nonisolated static func prepareImagePayload(from input: Data, id: UUID = UUID()) -> ClipboardImageData? {
         autoreleasepool {
-            guard let source = CGImageSourceCreateWithData(input as CFData, nil),
+            guard let source = CGImageSourceCreateWithData(input as CFData, uncached),
                   let index = largestImageIndex(in: source),
-                  let original = originalPNG(input, source: source, index: index),
                   let thumbnail = scaledImage(source, index: index, maxPixelSize: thumbnailPixelSize),
                   let thumbnailData = pngData(thumbnail) else { return nil }
 
             do {
-                let imagePath = try ImageStore.save(imageData: original, id: id)
+                let imagePath = try ImageStore.save(id: id) { try writeOriginal(input, source: source, index: index, to: $0) }
                 let thumbnailPath = try ImageStore.saveThumbnail(data: thumbnailData, id: id)
                 return ClipboardImageData(imagePath: imagePath, thumbnailPath: thumbnailPath)
             } catch {
@@ -33,22 +34,26 @@ enum ImageProcessing {
         return rep.representation(using: .png, properties: [:])
     }
 
-    /// The input itself when it is already a PNG, so it pastes back byte for byte.
-    nonisolated private static func originalPNG(_ input: Data, source: CGImageSource, index: Int) -> Data? {
-        if CGImageSourceGetType(source) as String? == "public.png" { return input }
-        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else { return nil }
+    /// Writes the input itself when it is already a PNG, so it pastes back byte for byte.
+    nonisolated private static func writeOriginal(_ input: Data, source: CGImageSource, index: Int, to url: URL) throws {
+        if CGImageSourceGetType(source) as String? == "public.png" { return try input.write(to: url) }
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] ?? [:]
 
-        // PNG readers ignore a camera's rotation tag, so a rotated photo has to be stored upright.
-        let isRotated = (properties[kCGImagePropertyOrientation] as? Int ?? 1) != 1
-        let image = isRotated
-            ? scaledImage(source, index: index, maxPixelSize: Int(max(pixelSize(properties).width, pixelSize(properties).height)))
-            : CGImageSourceCreateImageAtIndex(source, index, nil)
-        guard let image else { return nil }
-        let pointsPerPixel = (properties[kCGImagePropertyDPIWidth] as? Double).flatMap { $0 > 0 ? 72 / $0 : nil } ?? 1
-        return pngData(image, pointSize: CGSize(
-            width: Double(image.width) * pointsPerPixel,
-            height: Double(image.height) * pointsPerPixel
-        ))
+        // Straight to the file: encoding in memory left hundreds of MB behind after a few 5K images.
+        guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        if properties[kCGImagePropertyOrientation] as? Int ?? 1 == 1 {
+            CGImageDestinationAddImageFromSource(destination, source, index, nil)
+        } else {
+            // PNG readers ignore a camera's rotation tag, so a rotated photo has to be stored upright.
+            let size = pixelSize(properties)
+            guard let upright = scaledImage(source, index: index, maxPixelSize: Int(max(size.width, size.height))) else {
+                throw CocoaError(.fileReadCorruptFile)
+            }
+            CGImageDestinationAddImage(destination, upright, nil)
+        }
+        guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
     }
 
     /// A TIFF can hold the same picture at 1× and 2×.
@@ -73,6 +78,7 @@ enum ImageProcessing {
         CGImageSourceCreateThumbnailAtIndex(source, index, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCache: false,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ] as CFDictionary)
     }
