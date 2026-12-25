@@ -163,4 +163,19 @@ struct EditorSafetyTests {
         }
         #expect(output.colorAt(x: 2, y: 2)?.alphaComponent == 0, "outside the redaction stays transparent")
     }
+
+    @Test("If the pixelated image can't be made, the redaction is a solid block")
+    func redactionWithoutPixels() throws {
+        let data = try imageData { context in
+            let redaction = ScreenshotAnnotation.redact(CGRect(x: 0, y: 0, width: 20, height: 40), style: .default)
+            context.setFillColor(.white)
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+            ScreenshotAnnotationRenderer.draw(
+                [redaction], in: context, displayScale: 1, canvasSize: CGSize(width: 40, height: 40), pixelatedSource: { _ in nil }
+            )
+        }
+        let output = try #require(NSBitmapImageRep(data: data))
+        #expect(output.colorAt(x: 10, y: 20)?.brightnessComponent == 0)
+        #expect(output.colorAt(x: 30, y: 20)?.brightnessComponent == 1)
+    }
 }
