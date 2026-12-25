@@ -6,8 +6,9 @@ import Vision
 
 /// Vision on the item's stored image (macOS 14+): text recognition, scene labels, barcodes and QR
 /// codes, and a feature print for spotting near-duplicates. Synchronous; call it off the main thread.
+/// Vision keeps hundreds of MB once it has run, so the app runs this in `VisionService` instead.
 enum OnDeviceImageAnalyzer {
-    struct Result: Sendable {
+    struct Result: Codable, Sendable {
         var recognizedText: String?
         var labels: [String]
         var barcodePayload: String?
@@ -23,12 +24,20 @@ enum OnDeviceImageAnalyzer {
     static let nearDuplicateDistance: Float = 0.35
 
     static func analyze(imageURL: URL) -> Result? {
-        // Swift's background threads don't promptly release what Vision leaves behind.
-        autoreleasepool { analyzeImage(at: imageURL) }
+        guard let data = try? Data(contentsOf: imageURL, options: .mappedIfSafe) else { return nil }
+        return analyze(imageData: data)
     }
 
-    private static func analyzeImage(at imageURL: URL) -> Result? {
-        guard let image = downscaledImage(at: imageURL, maximumPixelSize: maximumPixelSize) else { return nil }
+    static func analyze(imageData: Data) -> Result? {
+        // Swift's background threads don't promptly release what Vision leaves behind.
+        autoreleasepool {
+            CGImageSourceCreateWithData(imageData as CFData, nil)
+                .flatMap { downscaledImage($0, maximumPixelSize: maximumPixelSize) }
+                .flatMap(analyze)
+        }
+    }
+
+    private static func analyze(_ image: CGImage) -> Result? {
 
         let text = VNRecognizeTextRequest()
         text.recognitionLevel = .accurate
@@ -80,7 +89,10 @@ enum OnDeviceImageAnalyzer {
     /// A decoded copy no larger than `maximumPixelSize` on its long side, without decoding the
     /// full-size image first.
     static func downscaledImage(at url: URL, maximumPixelSize: Int) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { downscaledImage($0, maximumPixelSize: maximumPixelSize) }
+    }
+
+    private static func downscaledImage(_ source: CGImageSource, maximumPixelSize: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,

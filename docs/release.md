@@ -77,7 +77,7 @@ request and says where to upload it. With neither, it lists the team's certifica
 key from the login keychain after checking it is the one behind `SUPublicEDKey` (macOS may ask to allow that). It
 never prints a key, and deletes the copies it made. When the certificate expires or is revoked, run it again.
 
-Edison's entitlements (the sandbox, read-only user-selected files and Sparkle's mach-lookup exceptions) need no
+Edison's entitlements (the sandbox, read-write user-selected files and Sparkle's mach-lookup exceptions) need no
 provisioning profile, so the workflow signs manually with the imported identity.
 
 The App Store target doesn't release this way: archive the `Edison` scheme for App Store Connect as before.

@@ -11,6 +11,8 @@ developer does not collect, see or sell any of it.
   copy, plus the name of the app each came from and when.
 - **Screenshots** you capture, and the edits you make to them.
 - **Collections, favourites, settings and shortcuts.**
+- **A backup of your history file**, only if part of it couldn't be read. It can hold items you delete later. Edison
+  deletes it after 30 days, or when you clear your history.
 
 All of it is stored on your Mac, inside Edison's sandboxed container
 (`~/Library/Containers/<Edison's bundle ID>/Data/Library/Application Support/Edison`). Nothing is synced or
@@ -38,6 +40,7 @@ never stored, so they are never analysed either. Turn it off in Settings › Int
 
 - No accounts, sign-in, analytics, advertising, tracking or crash-reporting services.
 - No network connections, except the update check below. The app itself has no network entitlement.
+- No sale or sharing of data with anyone.
 
 ## Updates
 
@@ -47,7 +50,6 @@ fetches `appcast.xml` from Edison's GitHub Releases, and downloads the new DMG i
 request carries Edison's version, like any download, and nothing about your clipboard, screenshots or Mac.
 GitHub sees your IP address, as for any visit. To turn automatic checks off, choose No when Sparkle asks, or run
 `defaults write com.chenkahana.Edison SUEnableAutomaticChecks -bool NO`.
-- No sale or sharing of data with anyone.
 
 ## Permissions
 

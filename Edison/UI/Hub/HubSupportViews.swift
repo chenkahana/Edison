@@ -150,18 +150,63 @@ struct HubAccessibilityBanner: View {
     let onDismiss: () -> Void
 
     var body: some View {
+        HubBanner(
+            icon: "hand.raised.fill",
+            text: "Return copies the item, but Edison can't paste it for you without Accessibility access.",
+            buttonTitle: "Open Accessibility Settings",
+            action: onOpenSettings,
+            onDismiss: onDismiss
+        )
+    }
+}
+
+struct HubHistoryProblemBanner: View {
+    let problem: HistoryLoadProblem
+    let onDismiss: () -> Void
+
+    var body: some View {
+        HubBanner(
+            icon: "exclamationmark.triangle.fill",
+            text: text,
+            buttonTitle: problem.backupURL == nil ? nil : "Show Backup",
+            action: { problem.backupURL.map { NSWorkspace.shared.activateFileViewerSelecting([$0]) } },
+            onDismiss: onDismiss
+        )
+    }
+
+    private var text: String {
+        guard problem.backupURL != nil else {
+            return "Your history couldn't be read or backed up. To protect it, Edison isn't saving new items."
+        }
+        return problem.keptSome
+            ? "Some of your history couldn't be read. Edison kept the rest, and a backup of the original for 30 days."
+            : "Your history couldn't be read. Edison started a new one and kept the original for 30 days."
+    }
+}
+
+/// A message across the top of the Hub, with an optional button.
+private struct HubBanner: View {
+    let icon: String
+    let text: String
+    var buttonTitle: String?
+    var action: () -> Void = {}
+    let onDismiss: () -> Void
+
+    var body: some View {
         HStack(spacing: HubTheme.Space.x3) {
-            Image(systemName: "hand.raised.fill")
+            Image(systemName: icon)
                 .font(HubTheme.TypeRamp.size14Medium)
                 .foregroundStyle(HubTheme.accentBrand)
                 .accessibilityHidden(true)
-            Text("Return copies the item, but Edison can't paste it for you without Accessibility access.")
+            Text(text)
                 .font(HubTheme.TypeRamp.size12Medium)
                 .foregroundStyle(HubTheme.textPrimary)
                 .lineLimit(2)
             Spacer(minLength: 0)
-            Button("Open Accessibility Settings", action: onOpenSettings)
-                .font(HubTheme.TypeRamp.size12Semibold)
+            if let buttonTitle {
+                Button(buttonTitle, action: action)
+                    .font(HubTheme.TypeRamp.size12Semibold)
+            }
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
                     .font(HubTheme.TypeRamp.size11Bold)

@@ -306,7 +306,7 @@ final class IntelligenceCoordinator: ObservableObject {
             return other.id
         }
         let analysis = await Task.detached(priority: .utility) { () -> (OnDeviceImageAnalyzer.Result, UUID?)? in
-            guard let result = OnDeviceImageAnalyzer.analyze(imageURL: imageURL) else { return nil }
+            guard let result = await VisionServiceClient.shared.analyze(imageURL: imageURL) else { return nil }
             var nearest: (UUID, Float)?
             if let print = result.featurePrint {
                 for id in candidates {

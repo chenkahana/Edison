@@ -439,6 +439,7 @@ final class ClipboardCoordinator: ObservableObject {
         historyItems.removeAll()
         deletedItemForUndo = nil
         showDeleteUndoToast = false
+        historyStore.deleteBackups()
         persistHistory()
     }
 
@@ -464,6 +465,7 @@ final class ClipboardCoordinator: ObservableObject {
     }
 
     func reconcileIntelligenceVectors() {
+        guard !historyStore.hasQuarantinedHistory else { return }
         vectorStore.reconcile(liveItemIDs: Set(historyItems.map(\.id)))
     }
 }
