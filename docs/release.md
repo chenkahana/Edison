@@ -81,6 +81,8 @@ Edison's entitlements (the sandbox, read-only user-selected files and Sparkle's 
 provisioning profile, so the workflow signs manually with the imported identity.
 
 The App Store target doesn't release this way: archive the `Edison` scheme for App Store Connect as before.
+Its Mac screenshots (2880 × 1800, in upload order) are in [`docs/app-store`](app-store). App Store Connect takes new
+ones only with a new app version.
 
 ## Releasing from a Mac
 
