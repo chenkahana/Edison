@@ -64,6 +64,7 @@ final class AppState: ObservableObject {
     // MARK: - Public API that delegates to CaptureCoordinator
 
     var activeScreenshotSession: ScreenshotSession? { captureCoordinator.activeScreenshotSession }
+    var editorExportInProgress: Bool { captureCoordinator.editorExportInProgress }
     var lastScreenshotSession: ScreenshotSession? { captureCoordinator.lastScreenshotSession }
     var canCapturePreviousArea: Bool { captureCoordinator.canCapturePreviousArea }
     var captureError: String? {
@@ -281,6 +282,9 @@ final class AppState: ObservableObject {
         }
         captureCoordinator.writeToClipboard = { [weak self] pngData in
             self?.clipboardCoordinator.writeScreenshotToClipboard(pngData)
+        }
+        captureCoordinator.publishEditorCopy = { [weak self] job in
+            self?.clipboardCoordinator.writeScreenshotToClipboard(job) ?? false
         }
         captureCoordinator.historyItems = { [weak self] in
             self?.clipboardCoordinator.historyItems ?? []
@@ -825,47 +829,34 @@ final class AppState: ObservableObject {
 
     func keepActiveScreenshot() {
         guard let activeScreenshotSession else { return }
-        captureCoordinator.commitScreenshotSession(activeScreenshotSession, copyToClipboard: false)
+        captureCoordinator.exportEditorScreenshot(activeScreenshotSession)
     }
 
-    func copyActiveScreenshot() {
+    func copyActiveScreenshot(closeAfterwards: Bool = false) {
         guard let activeScreenshotSession else { return }
-        captureCoordinator.commitScreenshotSession(activeScreenshotSession, copyToClipboard: true)
+        captureCoordinator.exportEditorScreenshot(activeScreenshotSession, copy: true, closeAfterwards: closeAfterwards)
     }
 
     func saveActiveScreenshot() {
-        guard let activeScreenshotSession else { return }
-        do {
-            let png = try activeScreenshotSession.renderedPNGData()
-            let panel = NSSavePanel()
-            panel.canCreateDirectories = true
-            panel.allowedContentTypes = [.png]
-            panel.nameFieldStringValue = PNGFileName.make(from: settings.defaultFileName())
-            if let defaultSaveFolderPath = settings.capture.defaultSaveFolderPath {
-                panel.directoryURL = URL(fileURLWithPath: defaultSaveFolderPath, isDirectory: true)
-            }
+        guard let activeScreenshotSession, !editorExportInProgress else { return }
+        let panel = NSSavePanel()
+        panel.canCreateDirectories = true
+        panel.allowedContentTypes = [.png]
+        panel.nameFieldStringValue = PNGFileName.make(from: settings.defaultFileName())
+        if let defaultSaveFolderPath = settings.capture.defaultSaveFolderPath {
+            panel.directoryURL = URL(fileURLWithPath: defaultSaveFolderPath, isDirectory: true)
+        }
 
-            let save: (URL) -> Void = { [weak self] url in
-                Task { [weak self] in
-                    do {
-                        // Writing can be slow on network or external volumes; keep it off the main thread.
-                        try await Task.detached { try png.write(to: url, options: .atomic) }.value
-                        self?.captureCoordinator.commitScreenshotSession(activeScreenshotSession, copyToClipboard: false)
-                    } catch {
-                        self?.present(error: error, title: "Save Failed")
-                    }
-                }
-            }
-            if let editorWindow = windowRouter?.editorWindow {
-                panel.beginSheetModal(for: editorWindow) { response in
-                    guard response == .OK, let url = panel.url else { return }
-                    save(url)
-                }
-            } else if panel.runModal() == .OK, let url = panel.url {
+        let save: (URL) -> Void = { [weak self] url in
+            self?.captureCoordinator.exportEditorScreenshot(activeScreenshotSession, destination: url)
+        }
+        if let editorWindow = windowRouter?.editorWindow {
+            panel.beginSheetModal(for: editorWindow) { response in
+                guard response == .OK, let url = panel.url else { return }
                 save(url)
             }
-        } catch {
-            present(error: error, title: "Save Failed")
+        } else if panel.runModal() == .OK, let url = panel.url {
+            save(url)
         }
     }
 

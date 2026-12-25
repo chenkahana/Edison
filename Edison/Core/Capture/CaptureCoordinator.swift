@@ -23,6 +23,7 @@ final class CaptureCoordinator: ObservableObject {
     @Published var activeScreenshotSession: ScreenshotSession?
     @Published var lastScreenshotSession: ScreenshotSession?
     @Published var captureError: String?
+    @Published private(set) var editorExportInProgress = false
     @Published private(set) var screenRecordingAccessGranted: Bool
     @Published private(set) var lastCaptureFailureReason: String?
     /// Set once a capture was refused for lack of Screen Recording access. macOS only applies a grant
@@ -45,6 +46,8 @@ final class CaptureCoordinator: ObservableObject {
 
     /// Copies a screenshot's PNG without recording it in history a second time.
     var writeToClipboard: (Data) -> Void
+    var publishEditorCopy: (ScreenshotPNGJob) -> Bool = { _ in false }
+    var encodeEditorPNG: ScreenshotPNGJob.Encoder = { try $0.encode() }
 
     /// Called when the coordinator needs to look up an existing item in history
     /// (for in-place update during commit). Injected by AppState.
@@ -530,6 +533,60 @@ final class CaptureCoordinator: ObservableObject {
         }
     }
 
+    /// Renders one immutable snapshot on the main actor. Encoding, saving the selected file and
+    /// preparing history storage all run elsewhere. Copy claims the pasteboard before returning.
+    @discardableResult
+    func exportEditorScreenshot(
+        _ session: ScreenshotSession,
+        copy: Bool = false,
+        destination: URL? = nil,
+        closeAfterwards: Bool = false
+    ) -> Task<Void, Never>? {
+        guard !editorExportInProgress else { return nil }
+        let snapshot = session.currentSnapshot
+        let existingID = session.committedItemID
+        let errorTitle = copy ? "Copy Failed" : (destination != nil ? "Save Failed" : "Couldn't Add to History")
+        let job: ScreenshotPNGJob
+        do {
+            job = ScreenshotPNGJob(input: try session.makePNGInput(), encode: encodeEditorPNG)
+            if copy, !publishEditorCopy(job) { throw CocoaError(.fileWriteUnknown) }
+        } catch {
+            presentError(error, errorTitle)
+            return nil
+        }
+
+        editorExportInProgress = true
+        return Task { [self] in
+            defer { editorExportInProgress = false }
+            do {
+                let data = try await job.data()
+                let prepared = try await Task.detached(priority: .userInitiated) {
+                    if let destination { try data.write(to: destination, options: .atomic) }
+                    // Fresh names avoid overwriting any PNG the on-disk history still refers to.
+                    return ImageProcessing.prepareImagePayload(from: data)
+                }.value
+                guard let prepared else {
+                    let title = destination != nil ? "Saved, but Couldn't Add to History"
+                        : (copy ? "Copied, but Couldn't Add to History" : errorTitle)
+                    presentError(CocoaError(.fileWriteUnknown), title)
+                    return
+                }
+                let item = try persistScreenshotImage(data, existingItemID: existingID, prepared: prepared,
+                                                      keepReplacedFiles: true)
+                session.recordCommit(itemID: item.id, snapshot: snapshot)
+                guard activeScreenshotSession === session else { return }
+                lastScreenshotSession = session.duplicateForEditing()
+                // In-flight export must not mark or close newer edits that weren't exported.
+                if (closeAfterwards || currentSettings().editor.closeAfterCopySave),
+                   !session.hasUnsavedChanges, session.textDraft == nil {
+                    closeEditor()
+                }
+            } catch {
+                presentError(error, errorTitle)
+            }
+        }
+    }
+
     /// Puts the open screenshot's unsaved edits in history before it is replaced or Edison quits. They become a new
     /// item, because nobody asked for the original to be overwritten.
     func saveUnsavedEdits() throws {
@@ -581,7 +638,8 @@ final class CaptureCoordinator: ObservableObject {
     private func persistScreenshotImage(
         _ data: Data,
         existingItemID: UUID?,
-        prepared: ClipboardImageData? = nil
+        prepared: ClipboardImageData? = nil,
+        keepReplacedFiles: Bool = false
     ) throws -> ClipboardItem {
         guard let prepared = prepared ?? ImageProcessing.prepareImagePayload(from: data, id: existingItemID ?? UUID()) else {
             throw CocoaError(.fileWriteUnknown)
@@ -593,7 +651,8 @@ final class CaptureCoordinator: ObservableObject {
             let oldItem = items[index]
             // The new image reuses this item's id, so its files have the same names. Deleting the old
             // paths after writing would delete the new files (and the clipboard's copy of them).
-            if case let .image(oldImage) = oldItem.payload {
+            // The async editor path lets normal orphan reconciliation remove replaced files later.
+            if !keepReplacedFiles, case let .image(oldImage) = oldItem.payload {
                 if oldImage.imagePath != prepared.imagePath { imageStore.delete(relativePath: oldImage.imagePath) }
                 if oldImage.thumbnailPath != prepared.thumbnailPath { imageStore.delete(relativePath: oldImage.thumbnailPath) }
             }
