@@ -9,16 +9,19 @@ final class ClipboardMonitor {
     private let pasteboard: NSPasteboard
     private let representationStore: ClipboardRepresentationStore
     private let sourceApplicationProvider: () -> ClipboardSourceApplication?
+    private let afterMaterializingItem: (@Sendable (ClipboardItem) -> Void)?
     private var timer: Timer?
     /// While paused, clipboard changes are acknowledged but never stored, so resuming
     /// does not retroactively capture what was copied in the meantime.
     var isPaused = false {
         didSet {
             guard isPaused != oldValue else { return }
+            invalidateRecordingWindow()
             markCurrentChangeObserved()
         }
     }
     private var lastChangeCount: Int
+    private var recordingWindow = RecordingWindow()
     /// A change whose content hasn't been read yet. An app clears the clipboard before it writes, and only the clear
     /// raises the change count, so a check in between finds nothing and has to look at the same change again.
     private var pendingChange: PendingChange?
@@ -29,7 +32,18 @@ final class ClipboardMonitor {
     /// Resizes and saves, in the order things were copied.
     private let processingQueue = DispatchQueue(label: "edison.clipboard.processing", qos: .utility)
 
+    /// A worker holds the window in which it was queued. Leaving that window invalidates the token
+    /// even if the user pauses and resumes before that worker has finished.
+    private final class RecordingWindow: @unchecked Sendable {
+        private let lock = NSLock()
+        private var valid = true
+
+        var isValid: Bool { lock.withLock { valid } }
+        func invalidate() { lock.withLock { valid = false } }
+    }
+
     private struct PendingChange {
+        let window: RecordingWindow
         let changeCount: Int
         let sourceApplication: ClipboardSourceApplication?
         var remainingReads = 8
@@ -56,10 +70,12 @@ final class ClipboardMonitor {
     init(
         pasteboard: NSPasteboard = .general,
         representationStore: ClipboardRepresentationStore = .shared,
-        sourceApplicationProvider: (() -> ClipboardSourceApplication?)? = nil
+        sourceApplicationProvider: (() -> ClipboardSourceApplication?)? = nil,
+        afterMaterializingItem: (@Sendable (ClipboardItem) -> Void)? = nil
     ) {
         self.pasteboard = pasteboard
         self.representationStore = representationStore
+        self.afterMaterializingItem = afterMaterializingItem
         self.sourceApplicationProvider = sourceApplicationProvider ?? {
             guard let application = NSWorkspace.shared.frontmostApplication,
                   let bundleIdentifier = application.bundleIdentifier else {
@@ -85,12 +101,20 @@ final class ClipboardMonitor {
     }
 
     func stop() {
+        invalidateRecordingWindow()
+        pendingChange = nil
+        onNewItem = nil
         timer?.invalidate()
         timer = nil
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil
         }
+    }
+
+    private func invalidateRecordingWindow() {
+        recordingWindow.invalidate()
+        recordingWindow = RecordingWindow()
     }
 
     func markCurrentChangeObserved() {
@@ -104,7 +128,7 @@ final class ClipboardMonitor {
             lastChangeCount = changeCount
             pendingChange = isPaused
                 ? nil
-                : PendingChange(changeCount: changeCount, sourceApplication: sourceApplicationProvider())
+                : PendingChange(window: recordingWindow, changeCount: changeCount, sourceApplication: sourceApplicationProvider())
         }
         readPendingChange()
     }
@@ -142,13 +166,14 @@ final class ClipboardMonitor {
 
         let pasteboard = self.pasteboard
         readQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self, change.window.isValid else { return }
             let result = self.read(from: pasteboard, expectedChangeCount: change.changeCount)
             if case let .content(content) = result {
-                self.process(content, sourceApplication: change.sourceApplication)
+                self.process(content, change: change)
             }
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.pendingChange?.changeCount == change.changeCount else { return }
+                guard let self, self.pendingChange?.window === change.window,
+                      self.pendingChange?.changeCount == change.changeCount else { return }
                 if case .nothingYet = result {
                     self.pendingChange?.isReading = false
                 } else {
@@ -196,12 +221,32 @@ final class ClipboardMonitor {
         return (pasteboard.readObjects(forClasses: [NSURL.self], options: nil)?.first as? URL).map { .files([$0]) }
     }
 
-    private func process(_ content: CopiedContent, sourceApplication: ClipboardSourceApplication?) {
+    private func process(_ content: CopiedContent, change: PendingChange) {
         processingQueue.async { [weak self] in
-            guard let item = self?.makeClipboardItem(from: content, sourceApplication: sourceApplication) else { return }
-            DispatchQueue.main.async {
-                self?.onNewItem?(item)
+            guard let self, change.window.isValid,
+                  let item = self.makeClipboardItem(from: content, sourceApplication: change.sourceApplication) else { return }
+            self.afterMaterializingItem?(item)
+            let store = self.representationStore
+            guard change.window.isValid else {
+                Self.discard(item, representationStore: store)
+                return
             }
+            DispatchQueue.main.async { [weak self] in
+                // Pause and delivery both run on main, with no intervening hop into the coordinator.
+                guard change.window.isValid, let deliver = self?.onNewItem else {
+                    Self.discard(item, representationStore: store)
+                    return
+                }
+                deliver(item)
+            }
+        }
+    }
+
+    private static func discard(_ item: ClipboardItem, representationStore: ClipboardRepresentationStore) {
+        representationStore.delete(item.textRepresentations)
+        if case let .image(image) = item.payload {
+            ImageStore.delete(relativePath: image.imagePath)
+            ImageStore.delete(relativePath: image.thumbnailPath)
         }
     }
 

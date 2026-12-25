@@ -70,7 +70,8 @@ final class ClipboardCoordinator: ObservableObject {
     // No cycle possible.
     func startMonitor() {
         clipboardMonitor.start { [weak self] newItem in
-            Task { @MainActor in
+            // ClipboardMonitor delivers synchronously on the main queue after checking the pause token.
+            MainActor.assumeIsolated {
                 self?.addToHistory(newItem)
             }
         }
