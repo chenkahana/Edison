@@ -38,7 +38,7 @@ final class ClipboardMonitor {
 
     private enum CopiedContent {
         case text(String, declaredTypes: [String], representations: [(String, Data)])
-        case image(Data)
+        case image(Data, file: URL?)
         case files([URL])
     }
 
@@ -110,10 +110,13 @@ final class ClipboardMonitor {
     }
 
     /// Call before Edison replaces what's on the clipboard: waits until a copy it hasn't recorded yet has been read.
+    /// Gives up after half a second, because the app that owns the copy may be busy.
     func readUnrecordedChange() {
         guard onNewItem != nil else { return }
         checkForChanges()
-        readQueue.sync {}
+        let isRead = DispatchSemaphore(value: 0)
+        readQueue.async { isRead.signal() }
+        _ = isRead.wait(timeout: .now() + 0.5)
     }
 
     private func registerWakeObserverIfNeeded() {
@@ -174,7 +177,7 @@ final class ClipboardMonitor {
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
         ) as? [URL] ?? []).map { ($0 as NSURL).filePathURL ?? $0 }
-        if !files.isEmpty, imageType == nil { return .files(files) }
+        if files.count > 1 || (!files.isEmpty && imageType == nil) { return .files(files) }
 
         if files.isEmpty, let text = item.string(forType: .string), !text.isEmpty {
             let richTypes: Set<NSPasteboard.PasteboardType> = [.rtf, .rtfd, .html]
@@ -188,7 +191,7 @@ final class ClipboardMonitor {
             return .text(text, declaredTypes: declaredTypes.map(\.rawValue), representations: representations)
         }
 
-        if let imageType, let data = item.data(forType: imageType) { return .image(data) }
+        if let imageType, let data = item.data(forType: imageType) { return .image(data, file: files.first) }
         if !files.isEmpty { return .files(files) }
         return (pasteboard.readObjects(forClasses: [NSURL.self], options: nil)?.first as? URL).map { .files([$0]) }
     }
@@ -233,10 +236,11 @@ final class ClipboardMonitor {
                     degradations: saved.degradations + unreadable
                 )
             )
-        case let .image(data):
-            return ImageProcessing.prepareImagePayload(from: data).map {
-                ClipboardItem(sourceApplication: sourceApplication, payload: .image($0))
+        case let .image(data, file):
+            if let image = ImageProcessing.prepareImagePayload(from: data) {
+                return ClipboardItem(sourceApplication: sourceApplication, payload: .image(image))
             }
+            return file.flatMap { makeClipboardItem(from: .files([$0]), sourceApplication: sourceApplication) }
         case let .files(urls):
             return urls.first.map {
                 ClipboardItem(

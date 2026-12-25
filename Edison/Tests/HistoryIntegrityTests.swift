@@ -147,4 +147,36 @@ struct HistoryIntegrityTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(FileManager.default.fileExists(atPath: url.path))
     }
+
+    @Test("A history that couldn't be loaded is set aside, and its files are kept", arguments: [false, true])
+    func quarantineKeepsFiles(unreadable: Bool) async throws {
+        let directory = makeDirectory()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("history.json")
+        try Data("not a history".utf8).write(to: url)
+        if unreadable { try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: url.path) }
+
+        let store = HistoryStore(storageDirectory: directory)
+        #expect(!store.hasQuarantinedHistory)
+        _ = await store.load()
+        #expect(store.hasQuarantinedHistory)
+        #expect(!FileManager.default.fileExists(atPath: url.path))
+
+        // Later launches must still leave the files it refers to alone.
+        let representations = ClipboardRepresentationStore(directoryURL: directory.appendingPathComponent("rich", isDirectory: true))
+        let saved = representations.save(
+            representations: [(typeIdentifier: "public.rtf", data: Data("rtf".utf8))],
+            declaredTypeIdentifiers: ["public.rtf"], itemID: UUID()
+        )
+        let coordinator = ClipboardCoordinator(
+            historyStore: HistoryStore(storageDirectory: directory),
+            clipboardMonitor: ClipboardMonitor(sourceApplicationProvider: { nil }),
+            representationStore: representations
+        )
+        coordinator.setHistoryItems([makeTextItem("new")])
+        coordinator.reconcileStoredFiles()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(try representations.load(try #require(saved.storedRepresentations.first)) == Data("rtf".utf8))
+    }
 }

@@ -429,7 +429,11 @@ final class AppState: ObservableObject {
 
     /// Writes any history save still waiting in `HistoryStore` before the app quits.
     func flushHistory() {
-        captureCoordinator.saveUnsavedEdits()
+        do {
+            try captureCoordinator.saveUnsavedEdits()
+        } catch {
+            Log.capture.error("Couldn't save unsaved edits – \(error.localizedDescription)")
+        }
         clipboardCoordinator.finishPendingDelete()
         historyStore.flush()
     }

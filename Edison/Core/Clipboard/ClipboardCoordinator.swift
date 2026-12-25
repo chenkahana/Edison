@@ -440,6 +440,7 @@ final class ClipboardCoordinator: ObservableObject {
     }
 
     func reconcileStoredFiles() {
+        guard !historyStore.hasQuarantinedHistory else { return }
         representationStore.reconcile(items: historyItems)
         ImageStore.reconcile(items: historyItems)
     }

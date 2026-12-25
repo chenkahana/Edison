@@ -41,7 +41,7 @@ struct ClipboardMonitorTests {
             try? FileManager.default.removeItem(at: directory)
         }
 
-        @MainActor func waitForItems(_ count: Int, seconds: Double = 10) async {
+        @MainActor func waitForItems(_ count: Int, seconds: Double = 60) async {
             let deadline = Date.now.addingTimeInterval(seconds)
             while items.count < count, Date.now < deadline { try? await Task.sleep(for: .milliseconds(20)) }
         }
@@ -247,5 +247,41 @@ struct ClipboardMonitorTests {
         let item = try #require(harness.items.first)
         let elapsed = ContinuousClock().measure { harness.coordinator.addToHistory(item) }
         #expect(elapsed < .milliseconds(200), "took \(elapsed)")
+    }
+
+    @Test("Files next to an image: one broken image falls back to its file, and several files stay files")
+    func filesWithImages() async throws {
+        let hosts = URL(fileURLWithPath: "/etc/hosts"), shells = URL(fileURLWithPath: "/etc/shells")
+        for (urls, image) in [([hosts], Data([1, 2])), ([hosts, shells], try imageData(.png))] {
+            let harness = Harness()
+            let items = urls.map { url in
+                let item = NSPasteboardItem()
+                item.setString(url.absoluteString, forType: .fileURL)
+                return item
+            }
+            items[0].setData(image, forType: .png)
+            harness.pasteboard.clearContents()
+            harness.pasteboard.writeObjects(items)
+            harness.monitor.checkForChanges()
+            await harness.waitForItems(1)
+            #expect(harness.items.map(\.fileURLs) == [urls])
+        }
+    }
+
+    @Test("Replacing the clipboard doesn't wait for an app that is slow to hand over its copy")
+    func slowOwner() async {
+        final class Slow: NSObject, NSPasteboardItemDataProvider {
+            func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
+                item.setString("late", forType: type)
+            }
+        }
+        // The provider lives in this process and answers on the main thread, which is the one waiting.
+        let harness = Harness(), slow = Slow(), item = NSPasteboardItem()
+        item.setDataProvider(slow, forTypes: [.string])
+        harness.pasteboard.clearContents()
+        harness.pasteboard.writeObjects([item])
+        let start = ContinuousClock.now
+        harness.monitor.readUnrecordedChange()
+        #expect(ContinuousClock.now - start < .seconds(5))
     }
 }

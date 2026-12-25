@@ -1,8 +1,12 @@
 import Foundation
+import os
 
 /// The sandbox lets Edison read a copied or dropped file only until it quits. A bookmark saved with the item keeps
 /// that access, and still finds the file after it is moved.
 enum FileBookmarks {
+    /// Files already opened through a bookmark, so access is started once for each.
+    private static let opened = OSAllocatedUnfairLock(initialState: [Data: URL]())
+
     /// One per file, in order; empty data where the file can't be bookmarked.
     static func make(for urls: [URL]) -> [Data] {
         urls.map { url in
@@ -18,6 +22,8 @@ enum FileBookmarks {
                   let bookmarks = item.fileBookmarks, bookmarks.indices.contains(index), !bookmarks[index].isEmpty else {
                 return url
             }
+            if let known = opened.withLock({ $0[bookmarks[index]] }),
+               FileManager.default.isReadableFile(atPath: known.path) { return known }
             var isStale = false
             guard let resolved = try? URL(
                 resolvingBookmarkData: bookmarks[index],
@@ -25,6 +31,7 @@ enum FileBookmarks {
                 bookmarkDataIsStale: &isStale
             ) else { return url }
             _ = resolved.startAccessingSecurityScopedResource()
+            opened.withLock { $0[bookmarks[index]] = resolved }
             return resolved
         }
     }

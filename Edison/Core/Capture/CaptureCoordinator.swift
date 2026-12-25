@@ -223,7 +223,7 @@ final class CaptureCoordinator: ObservableObject {
                 captureRect: rect
             )
             let session = ScreenshotSession(draft: draft)
-            saveUnsavedEdits()
+            guard keepUnsavedEdits() else { return }
 
             let copies = settings.capture.defaultResult == .copyAndOpenEditor
             if settings.capture.openEditorAfterCapture {
@@ -267,7 +267,7 @@ final class CaptureCoordinator: ObservableObject {
                 // The same capture is already open with edits; reopening it must not start over.
                 session = open
             } else {
-                saveUnsavedEdits()
+                guard keepUnsavedEdits() else { return }
             }
         }
         activeScreenshotSession = session
@@ -515,15 +515,22 @@ final class CaptureCoordinator: ObservableObject {
 
     /// Puts the open screenshot's unsaved edits in history before it is replaced or Edison quits. They become a new
     /// item, because nobody asked for the original to be overwritten.
-    func saveUnsavedEdits() {
+    func saveUnsavedEdits() throws {
         guard let session = activeScreenshotSession else { return }
         session.commitTextDraft(style: currentSettings().editor.defaultStyle)
         guard session.hasUnsavedChanges else { return }
+        let item = try persistScreenshotImage(try session.renderedPNGData(), existingItemID: nil)
+        session.recordCommit(itemID: item.id)
+    }
+
+    /// Returns false if the open screenshot has edits that couldn't be saved, and must stay open.
+    private func keepUnsavedEdits() -> Bool {
         do {
-            let item = try persistScreenshotImage(try session.renderedPNGData(), existingItemID: nil)
-            session.recordCommit(itemID: item.id)
+            try saveUnsavedEdits()
+            return true
         } catch {
-            Log.capture.error("Couldn't save unsaved edits – \(error.localizedDescription)")
+            presentError(error, "Couldn't Save Your Edits")
+            return false
         }
     }
 

@@ -44,6 +44,20 @@ struct EditorSafetyTests {
         }
     }
 
+    @Test("Edits that can't be saved stay open, and the user is told")
+    func failedSaveKeepsEditor() throws {
+        let history = History()
+        let coordinator = makeCoordinator(history)
+        var messages: [String] = []
+        coordinator.presentError = { messages.append($1) }
+        let broken = annotated(makeSession(Data([1])))
+        coordinator.openEditor(for: broken)
+        coordinator.openEditor(for: makeSession(try imageData()))
+        #expect(coordinator.activeScreenshotSession === broken)
+        #expect(broken.hasUnsavedChanges)
+        #expect(messages == ["Couldn't Save Your Edits"])
+    }
+
     @Test("Opening another image saves the open one's edits to history first")
     func replacingKeepsEdits() throws {
         let history = History()
@@ -68,8 +82,8 @@ struct EditorSafetyTests {
         coordinator.commitScreenshotSession(session, copyToClipboard: false)
         let original = try #require(history.items.first)
         coordinator.activeScreenshotSession = annotated(session)
-        coordinator.saveUnsavedEdits()
-        coordinator.saveUnsavedEdits()
+        try coordinator.saveUnsavedEdits()
+        try coordinator.saveUnsavedEdits()
         #expect(history.items.count == 2)
         #expect(history.items.contains(original))
     }
@@ -91,7 +105,7 @@ struct EditorSafetyTests {
         let session = makeSession(try imageData())
         coordinator.openEditor(for: session)
         session.textDraft = ScreenshotTextDraft(topLeft: CGPoint(x: 5, y: 30), text: "half typed")
-        coordinator.saveUnsavedEdits()
+        try coordinator.saveUnsavedEdits()
         #expect(session.currentSnapshot.annotations.map(\.text) == ["half typed"])
         #expect(session.textDraft == nil)
         #expect(history.items.count == 1)
