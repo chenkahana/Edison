@@ -36,6 +36,8 @@ final class AppState: ObservableObject {
     /// Whether Edison may press ⌘V for you; without it, choosing an item only copies it.
     @Published private(set) var isAccessibilityTrusted = true
     @Published private(set) var isHistoryPaused = false
+    /// Shown in the Hub until dismissed.
+    @Published var historyLoadProblem: HistoryLoadProblem?
     @Published private(set) var failedShortcutActions: [ShortcutAction] = []
     @Published private(set) var launchAtLoginStatusDescription = "Unavailable"
     @Published private(set) var launchAtLoginErrorMessage: String?
@@ -385,6 +387,7 @@ final class AppState: ObservableObject {
         historyStore.loadAsync { [weak self] loadedItems, loadedCollections in
             Task { @MainActor in
                 guard let self else { return }
+                self.historyLoadProblem = self.historyStore.loadProblem
                 self.clipboardCoordinator.setHistoryItems(loadedItems)
                 self.clipboardCoordinator.reconcileStoredFiles()
                 self.clipboardCoordinator.reconcileIntelligenceVectors()
