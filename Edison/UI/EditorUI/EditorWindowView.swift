@@ -35,13 +35,6 @@ struct EditorWindowView: View {
     }
 }
 
-private struct EditorTextDraft: Equatable {
-    /// Top-left of the text in image coordinates.
-    var topLeft: CGPoint
-    var text: String
-    var editingID: UUID?
-}
-
 private struct EditorSessionView: View {
     @Environment(\.appearanceChrome) private var chrome
     @EnvironmentObject private var appState: AppState
@@ -52,7 +45,6 @@ private struct EditorSessionView: View {
     @State private var dragContext: EditorDragContext?
     @State private var isSnapped = false
     @State private var cropDraft: CGRect?
-    @State private var textDraft: EditorTextDraft?
     @State private var zoom: CGFloat = EditorZoom.defaultZoom
     @GestureState private var pinchMagnification: CGFloat = 1.0
     @FocusState private var isTextFieldFocused: Bool
@@ -438,7 +430,7 @@ private struct EditorSessionView: View {
 
                     annotationCanvas(transform: transform)
 
-                    if let selected = currentSelection, textDraft?.editingID != selected.id {
+                    if let selected = currentSelection, session.textDraft?.editingID != selected.id {
                         selectionOverlay(for: selected, transform: transform)
                     }
 
@@ -459,7 +451,7 @@ private struct EditorSessionView: View {
                             }
                         }
 
-                    if let textDraft {
+                    if let textDraft = session.textDraft {
                         textEditor(textDraft, transform: transform)
                     }
                 }
@@ -489,7 +481,7 @@ private struct EditorSessionView: View {
     private func annotationCanvas(transform: EditorViewportTransform) -> some View {
         let visible = transform.visibleImageRect
         let displayRect = transform.displayRect
-        let hiddenID = textDraft?.editingID
+        let hiddenID = session.textDraft?.editingID
         let annotations = displayedSnapshot.annotations.filter { $0.id != hiddenID }
 
         return Canvas { context, size in
@@ -557,7 +549,7 @@ private struct EditorSessionView: View {
         .allowsHitTesting(false)
     }
 
-    private func textEditor(_ draft: EditorTextDraft, transform: EditorViewportTransform) -> some View {
+    private func textEditor(_ draft: ScreenshotTextDraft, transform: EditorViewportTransform) -> some View {
         let fontSize = (currentSelection?.id == draft.editingID ? currentSelection?.fontSize : nil) ?? style.fontSize
         let topLeft = transform.toDisplayPoint(draft.topLeft)
         let color = (draft.editingID.flatMap { id in session.currentSnapshot.annotations.first { $0.id == id }?.color }) ?? style.color
@@ -565,8 +557,8 @@ private struct EditorSessionView: View {
         return TextField(
             "Type here",
             text: Binding(
-                get: { textDraft?.text ?? "" },
-                set: { textDraft?.text = $0 }
+                get: { session.textDraft?.text ?? "" },
+                set: { session.textDraft?.text = $0 }
             )
         )
         .textFieldStyle(.plain)
@@ -604,7 +596,7 @@ private struct EditorSessionView: View {
     }
 
     private func beginDrag(at point: CGPoint, transform: EditorViewportTransform) {
-        if textDraft != nil {
+        if session.textDraft != nil {
             commitTextIfNeeded()
             dragContext = .ignored
             return
@@ -655,14 +647,14 @@ private struct EditorSessionView: View {
         case .text:
             if let existing = annotation(at: point, transform: transform), existing.kind == .text {
                 session.selectedAnnotationID = existing.id
-                textDraft = EditorTextDraft(
+                session.textDraft = ScreenshotTextDraft(
                     topLeft: CGPoint(x: existing.rect.minX, y: existing.rect.maxY),
                     text: existing.text,
                     editingID: existing.id
                 )
             } else {
                 session.selectedAnnotationID = nil
-                textDraft = EditorTextDraft(topLeft: point, text: "", editingID: nil)
+                session.textDraft = ScreenshotTextDraft(topLeft: point, text: "", editingID: nil)
             }
             dragContext = .ignored
 
@@ -807,11 +799,15 @@ private struct EditorSessionView: View {
 
     private func handleKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        let characters = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        let characters = HubKeyInterception.shortcutCharacters(
+            modifierFlags: event.modifierFlags,
+            characters: event.characters,
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers
+        )?.lowercased() ?? ""
 
-        if textDraft != nil {
+        if session.textDraft != nil {
             if event.keyCode == 53 {
-                textDraft = nil
+                session.textDraft = nil
                 return true
             }
             return false
@@ -946,37 +942,7 @@ private struct EditorSessionView: View {
     }
 
     private func commitTextIfNeeded() {
-        guard let draft = textDraft else { return }
-        textDraft = nil
-        let text = draft.text
-
-        var snapshot = session.currentSnapshot
-        if let editingID = draft.editingID,
-           let index = snapshot.annotations.firstIndex(where: { $0.id == editingID }) {
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                snapshot.annotations.remove(at: index)
-                session.selectedAnnotationID = nil
-            } else {
-                snapshot.annotations[index].text = text
-                snapshot.annotations[index].rect.size = ScreenshotAnnotationRenderer.textSize(
-                    text,
-                    fontSize: snapshot.annotations[index].fontSize
-                )
-            }
-        } else {
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-            let height = ScreenshotAnnotationRenderer.textSize(text, fontSize: style.fontSize).height
-            let annotation = ScreenshotAnnotation.text(
-                text,
-                origin: CGPoint(x: draft.topLeft.x, y: draft.topLeft.y - height),
-                style: style
-            )
-            snapshot.annotations.append(annotation)
-            session.selectedAnnotationID = annotation.id
-        }
-        if snapshot != session.currentSnapshot {
-            session.commit(snapshot: snapshot)
-        }
+        session.commitTextDraft(style: style)
     }
 
     private func commitPreviewIfNeeded() {
@@ -1016,7 +982,7 @@ private struct EditorSessionView: View {
 
     /// Resize over a handle, a hand over what can be moved, an I-beam for Text, a crosshair for drawing.
     private func cursor(at point: CGPoint, transform: EditorViewportTransform) -> NSCursor {
-        if textDraft == nil, let handle = handle(at: point, transform: transform) {
+        if session.textDraft == nil, let handle = handle(at: point, transform: transform) {
             if #available(macOS 15, *), let position = handle.handle.frameResizePosition {
                 return .frameResize(position: position, directions: .all)
             }
@@ -1059,7 +1025,6 @@ private struct EditorSessionView: View {
         draftSnapshot = nil
         dragContext = nil
         cropDraft = nil
-        textDraft = nil
         zoom = EditorZoom.defaultZoom
     }
 }

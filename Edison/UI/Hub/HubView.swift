@@ -33,6 +33,11 @@ enum HubFocusTarget: Hashable {
         guard case .card = currentFocus else { return currentFocus }
         return nextID.map { .card($0) }
     }
+
+    /// The item that moved into a removed item's place, or the last one.
+    static func indexAfterRemoval(at index: Int, remainingCount: Int) -> Int {
+        max(0, min(index, remainingCount - 1))
+    }
 }
 
 enum HubItemIcon {
@@ -50,6 +55,8 @@ struct HubView: View {
     @AppStorage("hub.layoutMode") private var layoutMode: HubLayoutMode = .rail
     @StateObject private var fileImports = HubFileImportSession()
     @State private var selectedItemID: UUID?
+    /// Where the selected item was, so deleting it selects its neighbour.
+    @State private var selectedIndex = 0
     @State private var showNewCollectionAlert = false
     @State private var contentWidth: CGFloat = 0
     @State private var contentHeight: CGFloat = 0
@@ -250,21 +257,22 @@ struct HubView: View {
             }
         }
         .onChange(of: selectedItemID) { _, _ in
+            if let index = items.firstIndex(where: { $0.id == selectedItemID }) { selectedIndex = index }
             // The preview follows the selection while it is open.
             guard showQuickLook else { return }
             quickLookFileURL = selectedItem.flatMap(quickLookURL(for:))
         }
         .onChange(of: filter) { _, _ in
-            syncSelection()
+            syncSelection(afterFiltering: true)
         }
         .onChange(of: appState.activeQuery) { _, _ in
-            syncSelection()
+            syncSelection(afterFiltering: true)
         }
         .onChange(of: appState.selectedTypeFilter) { _, _ in
-            syncSelection()
+            syncSelection(afterFiltering: true)
         }
         .onChange(of: appState.selectedCollectionID) { _, _ in
-            syncSelection()
+            syncSelection(afterFiltering: true)
         }
         .onChange(of: items.map(\.id)) { _, _ in
             syncSelection()
@@ -469,19 +477,20 @@ struct HubView: View {
         }
     }
 
-    private func syncSelection() {
+    private func syncSelection(afterFiltering: Bool = false) {
         guard !items.isEmpty else {
             selectedItemID = nil
             focusedField = HubFocusTarget.syncedFocus(afterMovingSelectionTo: nil, currentFocus: focusedField)
             return
         }
 
-        if let selectedItemID,
-           items.contains(where: { $0.id == selectedItemID }) {
+        if let index = items.firstIndex(where: { $0.id == selectedItemID }) {
+            selectedIndex = index
             return
         }
 
-        selectedItemID = items.first?.id
+        selectedIndex = afterFiltering ? 0 : HubFocusTarget.indexAfterRemoval(at: selectedIndex, remainingCount: items.count)
+        selectedItemID = items[selectedIndex].id
         focusedField = HubFocusTarget.syncedFocus(afterMovingSelectionTo: selectedItemID, currentFocus: focusedField)
     }
 
@@ -625,8 +634,8 @@ struct HubView: View {
                 return nil
             }
             return url
-        case let .fileURL(url):
-            return url
+        case .fileURL:
+            return FileBookmarks.readableURLs(for: item).first
         }
     }
 }
@@ -701,7 +710,7 @@ extension ClipboardItem {
         case .image:
             return "Image"
         case let .fileURL(url):
-            return url.lastPathComponent
+            return fileTitle ?? url.lastPathComponent
         }
     }
 
@@ -712,8 +721,8 @@ extension ClipboardItem {
             return compact.isEmpty ? "Text item" : compact
         case .image:
             return nil
-        case let .fileURL(url):
-            return url.path
+        case .fileURL:
+            return fileURLs.map(\.path).joined(separator: "\n")
         }
     }
 
@@ -755,7 +764,7 @@ extension ClipboardItem {
             }
             return "Image"
         case let .fileURL(url):
-            return url.lastPathComponent
+            return fileTitle ?? url.lastPathComponent
         }
     }
 

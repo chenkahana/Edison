@@ -11,12 +11,9 @@ enum ClipboardWriteMode: Equatable {
 
 // MARK: - ClipboardCoordinator
 //
-// Owns history mutation, clipboard writes, and suppression tracking.
+// Owns history mutation and clipboard writes.
 // Created and owned by AppState. AppState preserves its public API by
 // delegating to this coordinator.
-//
-// suppressedClipboardPayloads is reserved for screenshot writes that bypass
-// writeItemToClipboard and cannot mark the monitor change directly.
 
 @MainActor
 final class ClipboardCoordinator: ObservableObject {
@@ -26,11 +23,6 @@ final class ClipboardCoordinator: ObservableObject {
     @Published private(set) var historyItems: [ClipboardItem] = []
     @Published private(set) var deletedItemForUndo: ClipboardItem?
     @Published private(set) var showDeleteUndoToast = false
-
-    // MARK: - Internal cross-cutting invariant
-
-    /// Payloads manually suppressed by screenshot capture; consumed by addToHistory.
-    private(set) var suppressedClipboardPayloads = Set<ClipboardPayload>()
 
     // MARK: - Dependencies
 
@@ -78,9 +70,8 @@ final class ClipboardCoordinator: ObservableObject {
     // No cycle possible.
     func startMonitor() {
         clipboardMonitor.start { [weak self] newItem in
-            Task { @MainActor in
-                self?.addToHistory(newItem)
-            }
+            // Not a new task: the history could be paused before it runs.
+            MainActor.assumeIsolated { self?.addToHistory(newItem) }
         }
     }
 
@@ -90,12 +81,7 @@ final class ClipboardCoordinator: ObservableObject {
 
     // MARK: - History mutation
 
-    func addToHistory(_ item: ClipboardItem, source: HistorySource = .clipboard) {
-        if source == .clipboard, suppressedClipboardPayloads.remove(item.payload) != nil {
-            deleteAssets(for: item)
-            return
-        }
-
+    func addToHistory(_ item: ClipboardItem) {
         var item = item
         let replacedItems = historyItems.filter { $0.hasSameClipboardIdentity(as: item) }
         // Copying the same thing again keeps what was already worked out about it.
@@ -103,23 +89,21 @@ final class ClipboardCoordinator: ObservableObject {
             item.intelligence = earlier.intelligence
             vectorStore.copy(from: earlier.id, to: item.id)
         }
+        if !replacedItems.isEmpty {
+            item.isFavorite = item.isFavorite || replacedItems.contains(where: \.isFavorite)
+            onItemsReplaced?(Set(replacedItems.map(\.id)), item.id)
+        }
         historyItems.removeAll { $0.hasSameClipboardIdentity(as: item) }
         replacedItems.filter { $0.id != item.id }.forEach(deleteAssets)
         historyItems.insert(item, at: 0)
 
-        let limit = historyLimit()
-        if historyItems.count > limit {
-            let excess = historyItems.suffix(historyItems.count - limit)
-            excess.forEach(deleteAssets)
-            historyItems.removeLast(historyItems.count - limit)
-        }
-
-        let liveItemIDs = Set(historyItems.map(\.id))
-        onHistoryChanged?(liveItemIDs)
-
+        removeItemsPastLimits()
         persistHistory()
         onItemAdded?(item)
     }
+
+    /// Called when a new copy takes the place of identical items, so collections can follow it.
+    var onItemsReplaced: ((_ replacedIDs: Set<UUID>, _ newID: UUID) -> Void)?
 
     /// Called after an item lands in history, for on-device analysis to pick it up.
     var onItemAdded: ((ClipboardItem) -> Void)?
@@ -151,12 +135,19 @@ final class ClipboardCoordinator: ObservableObject {
     var onPersistRequested: (() -> Void)?
 
     func trimHistoryToSettingsLimit() {
+        if removeItemsPastLimits() { persistHistory() }
+    }
+
+    @discardableResult
+    private func removeItemsPastLimits() -> Bool {
         let expired = itemsToRemove(historyLimit: historyLimit(), retentionDays: retentionDays())
-        guard !expired.isEmpty else { return }
-        let expiredIDs = Set(expired.map(\.id))
-        expired.forEach(deleteAssets)
-        historyItems.removeAll { expiredIDs.contains($0.id) }
-        persistHistory()
+        if !expired.isEmpty {
+            let expiredIDs = Set(expired.map(\.id))
+            expired.forEach(deleteAssets)
+            historyItems.removeAll { expiredIDs.contains($0.id) }
+        }
+        onHistoryChanged?(Set(historyItems.map(\.id)))
+        return !expired.isEmpty
     }
 
     /// How many items the given history limit and retention would remove right now, without removing
@@ -190,6 +181,7 @@ final class ClipboardCoordinator: ObservableObject {
         _ item: ClipboardItem,
         mode: ClipboardWriteMode = .sourceFormatting
     ) -> Bool {
+        clipboardMonitor.readUnrecordedChange()
         defer { clipboardMonitor.markCurrentChangeObserved() }
         pasteboard.clearContents()
         let wroteToPasteboard: Bool
@@ -208,8 +200,8 @@ final class ClipboardCoordinator: ObservableObject {
             } else {
                 wroteToPasteboard = false
             }
-        case let .fileURL(url):
-            wroteToPasteboard = pasteboard.writeObjects([url as NSURL])
+        case .fileURL:
+            wroteToPasteboard = pasteboard.writeObjects(FileBookmarks.readableURLs(for: item).map { $0 as NSURL })
         }
 
         if wroteToPasteboard {
@@ -220,10 +212,11 @@ final class ClipboardCoordinator: ObservableObject {
     }
 
     /// Replaces what's on the clipboard with just its text, so the next ⌘V pastes without formatting. Returns false
-    /// when the clipboard has no text. The rewrite isn't added to history: the formatted original is already there.
+    /// when the clipboard has no text. The rewrite isn't added to history: the formatted original is recorded first.
     @discardableResult
     func rewriteClipboardAsPlainText() -> Bool {
         guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return false }
+        clipboardMonitor.readUnrecordedChange()
         defer { clipboardMonitor.markCurrentChangeObserved() }
         pasteboard.clearContents()
         return pasteboard.setData(Data(text.utf8), forType: .string)
@@ -344,17 +337,19 @@ final class ClipboardCoordinator: ObservableObject {
                 }
                 return nil
             }
-        case let .fileURL(url):
-            provider = NSItemProvider(object: url as NSURL)
+        case .fileURL:
+            provider = NSItemProvider(object: FileBookmarks.readableURLs(for: item)[0] as NSURL)
         }
         ClipboardItemDrag.attach(itemID: item.id, to: provider)
         return provider
     }
 
-    /// Suppresses a payload without writing to the pasteboard (used by
-    /// writeImageDataToClipboard in AppState for screenshot capture results).
-    func suppressPayload(_ payload: ClipboardPayload) {
-        suppressedClipboardPayloads.insert(payload)
+    /// Copies a screenshot that is already in history.
+    func writeScreenshotToClipboard(_ pngData: Data) {
+        clipboardMonitor.readUnrecordedChange()
+        defer { clipboardMonitor.markCurrentChangeObserved() }
+        pasteboard.clearContents()
+        _ = pasteboard.setData(pngData, forType: .png)
     }
 
     // MARK: - Item operations
@@ -385,11 +380,26 @@ final class ClipboardCoordinator: ObservableObject {
     /// Called by AppState so it can remove the deleted item from collections.
     var onItemDeleted: ((UUID) -> Void)?
 
+    /// Called by AppState so it can put a restored item back in its collections.
+    var onDeleteUndone: ((UUID) -> Void)?
+
+    /// Ends the undo window now, so quitting inside it doesn't leave the deleted item's files behind.
+    func finishPendingDelete() {
+        guard let item = deletedItemForUndo else { return }
+        undoTimer?.invalidate()
+        undoTimer = nil
+        deleteAssets(for: item)
+        representationStore.waitUntilIdle()
+        deletedItemForUndo = nil
+        showDeleteUndoToast = false
+    }
+
     func undoDelete() {
         guard let item = deletedItemForUndo else { return }
         undoTimer?.invalidate()
         undoTimer = nil
         historyItems.insert(item, at: 0)
+        onDeleteUndone?(item.id)
         persistHistory()
         deletedItemForUndo = nil
         showDeleteUndoToast = false
@@ -428,8 +438,10 @@ final class ClipboardCoordinator: ObservableObject {
         historyItems = items
     }
 
-    func reconcileRepresentationStore() {
+    func reconcileStoredFiles() {
+        guard !historyStore.hasQuarantinedHistory else { return }
         representationStore.reconcile(items: historyItems)
+        ImageStore.reconcile(items: historyItems)
     }
 
     private func deleteAssets(for item: ClipboardItem) {
@@ -443,14 +455,5 @@ final class ClipboardCoordinator: ObservableObject {
 
     func reconcileIntelligenceVectors() {
         vectorStore.reconcile(liveItemIDs: Set(historyItems.map(\.id)))
-    }
-}
-
-// MARK: - HistorySource
-
-extension ClipboardCoordinator {
-    enum HistorySource {
-        case clipboard
-        case internalAction
     }
 }

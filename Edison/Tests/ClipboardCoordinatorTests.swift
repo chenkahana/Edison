@@ -25,26 +25,6 @@ struct ClipboardCoordinatorTests {
         return coordinator
     }
 
-    // MARK: - W4b.1 Test 1: addToHistory dedupes suppressed payloads
-
-    @MainActor
-    @Test("addToHistory skips items whose payload is in suppressedClipboardPayloads")
-    func addToHistoryDedupesSuppressedPayload() {
-        let coordinator = makeCoordinator()
-        let item = ClipboardItem(payload: .text("suppressed-unique"))
-
-        // Simulate a clipboard write: suppress the payload.
-        coordinator.suppressPayload(item.payload)
-
-        // Now addToHistory with source .clipboard should skip it.
-        coordinator.addToHistory(item, source: .clipboard)
-
-        #expect(coordinator.historyItems.isEmpty,
-                "Item whose payload was suppressed must not be added to history")
-        #expect(coordinator.suppressedClipboardPayloads.isEmpty,
-                "Suppressed payload must be consumed (removed) on first match")
-    }
-
     // MARK: - W4b.1 Test 2: deleteItem removes, undoDelete restores to front
 
     @MainActor
@@ -54,8 +34,8 @@ struct ClipboardCoordinatorTests {
         let alpha = ClipboardItem(payload: .text("alpha-unique"))
         let beta  = ClipboardItem(payload: .text("beta-unique"))
 
-        coordinator.addToHistory(alpha, source: .internalAction)
-        coordinator.addToHistory(beta,  source: .internalAction)
+        coordinator.addToHistory(alpha)
+        coordinator.addToHistory(beta)
         // After two inserts at front: [beta, alpha]
         #expect(coordinator.historyItems.count == 2)
 
@@ -87,7 +67,7 @@ struct ClipboardCoordinatorTests {
         let coordinator = makeCoordinator()
         let item = ClipboardItem(isFavorite: false, payload: .text("fav-test-unique"))
 
-        coordinator.addToHistory(item, source: .internalAction)
+        coordinator.addToHistory(item)
 
         let before = coordinator.historyItems.first(where: { $0.id == item.id })?.isFavorite
         #expect(before == false, "Item must start as not favorite")
@@ -123,22 +103,6 @@ final class ClipboardCoordinatorTests: XCTestCase {
         return coordinator
     }
 
-    // MARK: - W4b.1 Test 1: addToHistory dedupes suppressed payloads
-
-    @MainActor
-    func testAddToHistoryDedupesSuppressedPayload() {
-        let coordinator = makeCoordinator()
-        let item = ClipboardItem(payload: .text("suppressed-unique"))
-
-        coordinator.suppressPayload(item.payload)
-        coordinator.addToHistory(item, source: .clipboard)
-
-        XCTAssertTrue(coordinator.historyItems.isEmpty,
-                      "Item whose payload was suppressed must not be added to history")
-        XCTAssertTrue(coordinator.suppressedClipboardPayloads.isEmpty,
-                      "Suppressed payload must be consumed (removed) on first match")
-    }
-
     // MARK: - W4b.1 Test 2: deleteItem removes, undoDelete restores to front
 
     @MainActor
@@ -147,8 +111,8 @@ final class ClipboardCoordinatorTests: XCTestCase {
         let alpha = ClipboardItem(payload: .text("alpha-unique"))
         let beta  = ClipboardItem(payload: .text("beta-unique"))
 
-        coordinator.addToHistory(alpha, source: .internalAction)
-        coordinator.addToHistory(beta,  source: .internalAction)
+        coordinator.addToHistory(alpha)
+        coordinator.addToHistory(beta)
         XCTAssertEqual(coordinator.historyItems.count, 2)
 
         coordinator.deleteItem(itemID: alpha.id)
@@ -172,7 +136,7 @@ final class ClipboardCoordinatorTests: XCTestCase {
         let coordinator = makeCoordinator()
         let item = ClipboardItem(isFavorite: false, payload: .text("fav-test-unique"))
 
-        coordinator.addToHistory(item, source: .internalAction)
+        coordinator.addToHistory(item)
 
         XCTAssertFalse(coordinator.historyItems.first(where: { $0.id == item.id })?.isFavorite ?? true)
 

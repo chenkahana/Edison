@@ -16,10 +16,12 @@ final class MessageHUD {
         close()
         guard let screen = screen ?? Self.screenUnderPointer() ?? NSScreen.main else { return }
 
-        let hosting = NSHostingView(
-            rootView: HubMessageBanner(message: message, actions: actions, dismiss: { [weak self] in self?.fadeOutAndClose() })
-        )
-        let fittingSize = hosting.fittingSize
+        let banner = HubMessageBanner(message: message, actions: actions, dismiss: { [weak self] in self?.fadeOutAndClose() })
+        let hosting = NSHostingView(rootView: banner)
+        // Left to size itself, the view measures wrapping text at its narrowest and makes the window very tall.
+        hosting.sizingOptions = []
+        let fittingSize = NSHostingController(rootView: banner)
+            .sizeThatFits(in: NSSize(width: HubMessageBanner.maxWidth, height: screen.visibleFrame.height))
         let frame = NSRect(
             x: screen.visibleFrame.midX - fittingSize.width / 2,
             y: screen.visibleFrame.maxY - fittingSize.height - Self.margin,

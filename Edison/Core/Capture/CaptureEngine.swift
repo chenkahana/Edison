@@ -21,13 +21,23 @@ enum CaptureResult {
 @MainActor
 final class CaptureEngine {
     private var selectionSession: RegionSelectionSession?
+    /// Relative to the display's origin, so it still fits after the displays are rearranged.
     private var lastAreaByDisplay: [CGDirectDisplayID: CGRect] = [:]
+
+    /// Gives an open selection the keyboard. Returns false when none is open.
+    func focusOpenSelection() -> Bool {
+        guard let selectionSession else { return false }
+        selectionSession.takeKeyboard()
+        return true
+    }
 
     /// The remembered area Capture Previous Area reuses: the one for the display under the pointer.
     func previousArea(settings: AppSettings) -> (rect: CGRect, displayID: CGDirectDisplayID)? {
         guard settings.capture.rememberLastArea,
               let displayID = displayIDForCurrentPointer() ?? lastAreaByDisplay.keys.first,
-              let rect = lastAreaByDisplay[displayID] else {
+              let area = lastAreaByDisplay[displayID],
+              let displayFrame = Self.displayFrame(of: displayID),
+              let rect = CaptureGeometry.globalRect(ofArea: area, inDisplayFrame: displayFrame) else {
             return nil
         }
         return (rect, displayID)
@@ -77,8 +87,8 @@ final class CaptureEngine {
 
         switch selection {
         case let .area(rect, displayID, frozenFrame):
-            if settings.capture.rememberLastArea, let displayID {
-                lastAreaByDisplay[displayID] = rect
+            if settings.capture.rememberLastArea, let displayID, let displayFrame = Self.displayFrame(of: displayID) {
+                lastAreaByDisplay[displayID] = rect.offsetBy(dx: -displayFrame.minX, dy: -displayFrame.minY)
             }
             return await captureArea(rect, displayID: displayID, frozenFrame: frozenFrame)
         case let .window(windowID):
@@ -100,7 +110,7 @@ final class CaptureEngine {
         // capture after it closes: live content (video, tooltips, hover highlights) can change
         // between "selection finished" and "capture ran," so the two used to disagree.
         if let displayID, let frozenFrame,
-           let data = croppedPNG(frozenFrame, globalRect: standardized, displayID: displayID) {
+           let data = await croppedPNG(frozenFrame, globalRect: standardized, displayID: displayID) {
             return .success(data: data, displayID: displayID, rect: standardized)
         }
 
@@ -134,14 +144,15 @@ final class CaptureEngine {
             }
 
             let filter = SCContentFilter(desktopIndependentWindow: window)
+            let frame = flippedGlobalRect(window.frame)
             let configuration = SCStreamConfiguration()
-            configuration.width = max(1, Int(window.frame.width * pointPixelScale(for: window.frame).rounded()))
-            configuration.height = max(1, Int(window.frame.height * pointPixelScale(for: window.frame).rounded()))
+            configuration.width = max(1, Int(frame.width * pointPixelScale(for: frame).rounded()))
+            configuration.height = max(1, Int(frame.height * pointPixelScale(for: frame).rounded()))
             configuration.scalesToFit = false
             configuration.showsCursor = false
 
-            let image = try await Self.captureImage(filter: filter, configuration: configuration)
-            return .success(data: image, displayID: displayID(containing: window.frame.mid), rect: window.frame)
+            let image = try await Self.captureImage(filter: filter, configuration: configuration, pointSize: frame.size)
+            return .success(data: image, displayID: displayID(containing: frame.mid), rect: frame)
         } catch {
             Log.capture.error("Window capture failed – \(error.localizedDescription)")
             return .failure("Unable to capture the selected window.")
@@ -167,8 +178,8 @@ final class CaptureEngine {
             configuration.scalesToFit = false
             configuration.showsCursor = false
 
-            let image = try await Self.captureImage(filter: filter, configuration: configuration)
-            return .success(data: image, displayID: displayID, rect: display.frame)
+            let image = try await Self.captureImage(filter: filter, configuration: configuration, pointSize: display.frame.size)
+            return .success(data: image, displayID: displayID, rect: flippedGlobalRect(display.frame))
         } catch {
             Log.capture.error("Display capture failed – \(error.localizedDescription)")
             return .failure("Unable to capture the current display.")
@@ -203,7 +214,7 @@ final class CaptureEngine {
         configuration.scalesToFit = false
         configuration.showsCursor = false
 
-        return try await Self.captureImage(filter: filter, configuration: configuration)
+        return try await Self.captureImage(filter: filter, configuration: configuration, pointSize: rect.size)
     }
 
     private func pointPixelScale(for rect: CGRect) -> CGFloat {
@@ -221,14 +232,22 @@ final class CaptureEngine {
     /// Crops `globalRect` (Cocoa bottom-left points, as produced by the selection) out of a
     /// display's frozen frame and encodes it as PNG. `nil` on any failure, so the caller can fall
     /// back to a fresh capture.
-    private func croppedPNG(_ frame: CGImage, globalRect: CGRect, displayID: CGDirectDisplayID) -> Data? {
-        guard let screen = NSScreen.screens.first(where: {
-            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
-        }) else { return nil }
+    private func croppedPNG(_ frame: CGImage, globalRect: CGRect, displayID: CGDirectDisplayID) async -> Data? {
+        guard let displayFrame = Self.displayFrame(of: displayID) else { return nil }
 
-        let pixelRect = CaptureGeometry.pixelRect(of: globalRect, inDisplayFrame: screen.frame, imageWidth: frame.width)
+        let pixelRect = CaptureGeometry.pixelRect(of: globalRect, inDisplayFrame: displayFrame, imageWidth: frame.width)
         guard let cropped = frame.cropping(to: pixelRect) else { return nil }
-        return NSBitmapImageRep(cgImage: cropped).representation(using: .png, properties: [:])
+        let scale = CGFloat(frame.width) / max(displayFrame.width, 1)
+        let pointSize = CGSize(width: CGFloat(cropped.width) / scale, height: CGFloat(cropped.height) / scale)
+        return await Task.detached(priority: .userInitiated) {
+            ImageProcessing.pngData(cropped, pointSize: pointSize)
+        }.value
+    }
+
+    private static func displayFrame(of displayID: CGDirectDisplayID) -> CGRect? {
+        NSScreen.screens.first {
+            ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
+        }?.frame
     }
 
     private func displayID(containing point: CGPoint) -> CGDirectDisplayID? {
@@ -252,7 +271,11 @@ final class CaptureEngine {
         return CGDirectDisplayID(number.uint32Value)
     }
 
-    private static func captureImage(filter: SCContentFilter, configuration: SCStreamConfiguration) async throws -> Data {
+    private static func captureImage(
+        filter: SCContentFilter,
+        configuration: SCStreamConfiguration,
+        pointSize: CGSize
+    ) async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, error in
                 if let error {
@@ -263,7 +286,7 @@ final class CaptureEngine {
                     continuation.resume(throwing: CocoaError(.fileReadUnknown))
                     return
                 }
-                guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                guard let data = ImageProcessing.pngData(image, pointSize: pointSize) else {
                     continuation.resume(throwing: CocoaError(.fileWriteUnknown))
                     return
                 }
@@ -286,13 +309,23 @@ enum CaptureGeometry {
             height: (globalRect.height * scale).rounded()
         )
     }
+
+    /// The part of a display-relative `area` that lies on the display now at `displayFrame`; nil when none does.
+    static func globalRect(ofArea area: CGRect, inDisplayFrame displayFrame: CGRect) -> CGRect? {
+        let rect = area.offsetBy(dx: displayFrame.minX, dy: displayFrame.minY).intersection(displayFrame)
+        return rect.width > 1 && rect.height > 1 ? rect : nil
+    }
+
+    /// Converts between bottom-left and top-left global coordinates; its own inverse.
+    static func flipped(_ rect: CGRect, primaryDisplayHeight: CGFloat) -> CGRect {
+        CGRect(x: rect.minX, y: primaryDisplayHeight - rect.maxY, width: rect.width, height: rect.height)
+    }
 }
 
 /// Converts between AppKit's bottom-left and Core Graphics' top-left global screen coordinates.
 /// Both are anchored to the primary display, so the conversion is its own inverse.
 private func flippedGlobalRect(_ rect: CGRect) -> CGRect {
-    let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
-    return CGRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
+    CaptureGeometry.flipped(rect, primaryDisplayHeight: NSScreen.screens.first?.frame.height ?? 0)
 }
 
 struct AreaSelectionModifiers: OptionSet, Hashable {
@@ -782,6 +815,7 @@ private final class RegionSelectionSession: NSObject {
     private var windows: [NSWindow] = []
     private var overlays: [SelectionOverlayView] = []
     private var eventMonitors: [Any] = []
+    private var activationObserver: NSObjectProtocol?
     private let showMeasurements: Bool
 
     private var dragState: AreaSelectionDragState?
@@ -808,10 +842,28 @@ private final class RegionSelectionSession: NSObject {
         // Activation can land a moment after the windows are ordered in; make the first overlay key once it has,
         // so the first Esc or Space reaches this session (#116).
         DispatchQueue.main.async { [weak self] in
-            guard let self, let first = windows.first, !first.isKeyWindow else { return }
-            NSApp.activate(ignoringOtherApps: true)
-            first.makeKeyAndOrderFront(nil)
+            self?.takeKeyboard()
         }
+        // The system's screen-access prompt hands the keyboard to the previous app when it closes. The prompt itself
+        // isn't a regular app, so it keeps the keyboard while it is open.
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard let app, app != .current, app.activationPolicy == .regular else { return }
+            // That app takes the keyboard just after this is posted.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self?.takeKeyboard() }
+        }
+    }
+
+    /// macOS may refuse to activate Edison over another app; the overlay is a non-activating panel, so it can become
+    /// key anyway.
+    func takeKeyboard() {
+        guard let first = windows.first else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        first.makeKeyAndOrderFront(nil)
     }
 
     deinit {
@@ -820,13 +872,14 @@ private final class RegionSelectionSession: NSObject {
         // all event monitors so they do not outlive this object.
         // NSEvent.removeMonitor(_:) is safe to call from any thread.
         eventMonitors.forEach { NSEvent.removeMonitor($0) }
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
     }
 
     private func createOverlayWindows() {
         for screen in NSScreen.screens {
             let window = CaptureOverlayWindow(
                 contentRect: screen.frame,
-                styleMask: .borderless,
+                styleMask: [.borderless, .nonactivatingPanel],
                 backing: .buffered,
                 defer: false,
                 screen: screen
@@ -835,9 +888,11 @@ private final class RegionSelectionSession: NSObject {
             // which pushes overlays for non-primary displays off-screen. Set the global frame directly.
             window.setFrame(screen.frame, display: false)
             window.level = .screenSaver
+            window.hidesOnDeactivate = false
             window.backgroundColor = .clear
             window.isOpaque = false
             window.hasShadow = false
+            window.animationBehavior = .none
             window.ignoresMouseEvents = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
 
@@ -1085,6 +1140,8 @@ private final class RegionSelectionSession: NSObject {
     private func finish(with result: SelectionResult) {
         eventMonitors.forEach { NSEvent.removeMonitor($0) }
         eventMonitors.removeAll()
+        if let activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(activationObserver) }
+        activationObserver = nil
 
         windows.forEach { $0.orderOut(nil) }
         windows.removeAll()
@@ -1362,7 +1419,7 @@ private extension CGRect {
 
 /// A borderless window is never key unless it says so; the capture overlay has to be, or the first key press goes
 /// to whichever app was in front (#116).
-final class CaptureOverlayWindow: NSWindow {
+final class CaptureOverlayWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 }

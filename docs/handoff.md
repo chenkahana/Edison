@@ -21,10 +21,8 @@ Nothing. No open branches from this work.
 1. Confirm installed copies took 2.2.3 through the updater: menu-bar icon › Check for Updates…, then
    `plutil -p "/Applications/Edison - Clipboard Manager.app/Contents/Info.plist" | grep CFBundleVersion`
    should show a build of 2026-12-02 or later.
-2. History storage upscales large captures on Retina Macs (separate issue, not fixed). `ImageProcessing.resized(maxDimension: 2200)`
-   in `Edison/Core/Clipboard/ImageProcessing.swift` redraws with `NSImage.lockFocus`, which renders at the attached
-   screen's backing scale, so a 2880×1800 capture is stored as 4400×2750. The fix is to resize into an
-   `NSBitmapImageRep` of explicit pixel size. Open an issue or a small PR.
+2. Memory after many large images stays high (#193). Most of it is Apple's Vision models and freed memory that macOS
+   keeps for reuse. Running recognition in a helper process that can quit would give it back.
 3. Editor drag chip names the dropped file `….png.png`: `makeDragItemProvider` in `EditorWindowView.swift` sets
    `suggestedName` with the extension and Finder adds another. Drop the extension from `suggestedName`.
 4. After Copy then Add to History in the editor, Edison logs `IIOImageSource … can't open …/images/<id>.png

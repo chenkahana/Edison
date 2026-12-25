@@ -236,7 +236,7 @@ struct HubShelfCardView: View {
                 padding: 0
             )
         case let .fileURL(url):
-            HubFileContentView(url: url)
+            HubFileContentView(url: url, title: item.fileTitle ?? url.lastPathComponent)
         }
     }
 }
@@ -356,6 +356,7 @@ struct HubTextContentView: View {
 
 struct HubFileContentView: View {
     let url: URL
+    let title: String
 
     var body: some View {
         VStack(alignment: .leading, spacing: HubTheme.Space.x2) {
@@ -363,7 +364,7 @@ struct HubFileContentView: View {
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 44, height: 44)
-            Text(url.lastPathComponent)
+            Text(title)
                 .font(HubTheme.TypeRamp.size14Semibold)
                 .foregroundStyle(HubTheme.textPrimary)
                 .lineLimit(2)
@@ -572,6 +573,7 @@ extension ClipboardItem {
             guard let size = ImageStore.pixelSize(relativePath: image.imagePath) else { return nil }
             return "\(Int(size.width))×\(Int(size.height))"
         case let .fileURL(url):
+            if otherFileURLs != nil { return "\(fileURLs.count.formatted()) files" }
             if url.hasDirectoryPath { return "Folder" }
             let ext = url.pathExtension.uppercased()
             return ext.isEmpty ? nil : ext

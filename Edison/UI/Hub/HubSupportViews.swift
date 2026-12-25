@@ -122,13 +122,17 @@ struct HubClipboardTextView: View {
         .lineLimit(lineLimit)
     }
 
-    /// Backgrounds every case-insensitive occurrence of each term; overlapping matches just
+    /// Backgrounds every occurrence of each term, ignoring case and accents as search does; overlapping matches just
     /// re-highlight the same text, which is harmless.
     static func highlighted(_ text: String, matching terms: [String]) -> AttributedString {
         var attributed = AttributedString(text)
         for term in terms where !term.isEmpty {
             var searchRange = attributed.startIndex..<attributed.endIndex
-            while let range = attributed[searchRange].range(of: term, options: .caseInsensitive) {
+            while let range = attributed[searchRange].range(
+                of: term,
+                options: [.caseInsensitive, .diacriticInsensitive],
+                locale: .current
+            ) {
                 attributed[range].backgroundColor = HubTheme.accentBrand.opacity(0.32)
                 searchRange = range.upperBound..<attributed.endIndex
             }
@@ -219,6 +223,8 @@ struct HubMessageBanner: View {
         let handler: () -> Void
     }
 
+    static let maxWidth: CGFloat = 420
+
     let message: String
     var actions: [Action] = []
     let dismiss: () -> Void
@@ -231,7 +237,7 @@ struct HubMessageBanner: View {
             Text(message)
                 .font(HubTheme.TypeRamp.size12Medium)
                 .foregroundStyle(HubTheme.textPrimary)
-                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: HubTheme.Space.x3)
             ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
                 Button(action.title) {
@@ -241,6 +247,7 @@ struct HubMessageBanner: View {
                 .font(HubTheme.TypeRamp.size12Semibold)
                 .foregroundStyle(HubTheme.accentBrand)
                 .buttonStyle(.plain)
+                .fixedSize()
             }
             Button(action: dismiss) {
                 Image(systemName: "xmark")
@@ -251,12 +258,14 @@ struct HubMessageBanner: View {
         }
         .padding(.horizontal, HubTheme.Space.x5)
         .padding(.vertical, HubTheme.Space.x3)
-        .frame(maxWidth: 420)
+        .frame(maxWidth: Self.maxWidth)
         .background(
             Capsule(style: .continuous)
                 .fill(HubTheme.cardFill)
                 .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
         )
+        // Over other apps' windows the card color alone is see-through.
+        .background(.thickMaterial, in: Capsule(style: .continuous))
         .overlay(
             Capsule(style: .continuous)
                 .strokeBorder(HubTheme.glassStroke, lineWidth: 1)
@@ -314,7 +323,9 @@ struct HubItemActionMenu: View {
             }
         }
         Divider()
-        Button("Export…", action: onExport)
+        if item.otherFileURLs == nil {
+            Button("Export…", action: onExport)
+        }
         Button("Share…", action: onShare)
         Divider()
         Button(role: .destructive, action: onDelete) {
@@ -404,6 +415,18 @@ enum HubKeyInterception {
 
     static func shouldInterceptSearchFieldKey(hasMarkedText: Bool) -> Bool {
         !hasMarkedText
+    }
+
+    /// The letter to match a shortcut against. Hebrew, Russian and similar layouts type Latin letters only while ⌘ is
+    /// held, and `charactersIgnoringModifiers` leaves ⌘ out.
+    static func shortcutCharacters(
+        modifierFlags: NSEvent.ModifierFlags,
+        characters: String?,
+        charactersIgnoringModifiers: String?
+    ) -> String? {
+        guard modifierFlags.contains(.command), !modifierFlags.contains(.control),
+              let characters, !characters.isEmpty else { return charactersIgnoringModifiers }
+        return characters
     }
 
     static func route(_ context: HubKeyEventContext) -> HubKeyAction {
@@ -794,7 +817,11 @@ struct HubWindowAccessor: NSViewRepresentable {
                 keyCode: event.keyCode,
                 modifierFlags: event.modifierFlags,
                 characters: event.characters,
-                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                charactersIgnoringModifiers: HubKeyInterception.shortcutCharacters(
+                    modifierFlags: event.modifierFlags,
+                    characters: event.characters,
+                    charactersIgnoringModifiers: event.charactersIgnoringModifiers
+                ),
                 isEditingText: isEditingText,
                 hasMarkedText: hasMarkedText,
                 isSearchFieldFocused: isSearchFieldFocused,

@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.6.0 — 2026-12-25
+
+### Clipboard
+- Copying several files keeps all of them, as one item.
+- Copies from apps that write slowly are no longer missed.
+- Pausing the clipboard history lasts until you turn it back on, even after a restart.
+- Copying very large text uses much less processor time.
+- Images keep their original size and quality.
+- Copied files can still be opened, exported and pasted after Edison restarts, even if you moved them.
+
+### Capture and editor
+- Pressing the capture shortcut again no longer stacks a second selection, and Esc always closes it.
+- Capture Previous Area captures the right place on every display.
+- A capture no longer includes the thumbnail of the one before it.
+- On a 5K display, Edison freezes for much less time after a capture.
+- Unsaved edits are kept in history when you quit or open another capture, including text you're still typing.
+- Pixelating a transparent image hides everything under it.
+
+### Hub
+- Without Accessibility access, the Hub closes after you choose an item, so you can press ⌘V straight away.
+- ⌘ shortcuts work with Hebrew, Russian and similar keyboard layouts.
+- You can paste into the screenshot editor and Settings.
+- Deleting an item selects the next one, and the Hub stays on the display where you opened it.
+- Search ignores accents and Hebrew vowel marks, and finds topics that contain a hyphen.
+
+### App
+- Opening a second copy of Edison shows the one that's already running.
+
 ## 2.5.0 — unreleased
 
 ### Capture

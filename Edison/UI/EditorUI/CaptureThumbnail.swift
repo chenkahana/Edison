@@ -24,8 +24,8 @@ final class CaptureThumbnail {
 
     /// `fadeIn` is the opacity-only path (Reduce Motion, or no carrier). A thumbnail that is shown
     /// without a carrier appears at once. Otherwise see `hold` and `reveal`.
-    func show(pngData: Data, fileName: String, on screen: NSScreen?, fadeIn: Bool = false, onOpen: @escaping () -> Void) {
-        hold(pngData: pngData, fileName: fileName, on: screen, onOpen: onOpen, carrierRectForSwipe: { nil })
+    func show(pngData: Data, image: NSImage?, fileName: String, on screen: NSScreen?, fadeIn: Bool = false, onOpen: @escaping () -> Void) {
+        hold(pngData: pngData, image: image, fileName: fileName, on: screen, onOpen: onOpen, carrierRectForSwipe: { nil })
         reveal(atGlobalFrame: nil, fadeIn: fadeIn)
     }
 
@@ -35,13 +35,14 @@ final class CaptureThumbnail {
     /// Other drags do nothing while it is transparent, so nothing invisible is dragged out.
     func hold(
         pngData: Data,
+        image: NSImage?,
         fileName: String,
         on screen: NSScreen?,
         onOpen: @escaping () -> Void,
         carrierRectForSwipe: @escaping () -> CGRect?
     ) {
         close()
-        guard let image = NSImage(data: pngData),
+        guard let image = image ?? NSImage(data: pngData),
               let screen = screen ?? NSScreen.main,
               let frame = CaptureCarrierGeometry.thumbnailFrame(visibleFrame: screen.visibleFrame, imageSize: image.size)
         else { return }
@@ -50,6 +51,7 @@ final class CaptureThumbnail {
         panel.level = .floating
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
+        panel.animationBehavior = .none // no system fade when it closes: the next capture would show it
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -62,7 +64,8 @@ final class CaptureThumbnail {
         view.isHeld = true
         view.onOpen = { [weak self] in
             self?.close()
-            onOpen()
+            // The editor takes the decoded image over from this thumbnail.
+            withExtendedLifetime(image) { onOpen() }
         }
         view.onSwipeAway = { [weak self] in self?.slideOutAndClose() }
         view.onSwipeWhileHeld = { [weak self] in self?.takeOverHeld() }
@@ -108,11 +111,15 @@ final class CaptureThumbnail {
         return frame
     }
 
-    func close() {
+    /// Returns whether a thumbnail was open.
+    @discardableResult
+    func close() -> Bool {
         dismissTimer?.invalidate()
         dismissTimer = nil
-        panel?.orderOut(nil)
-        panel = nil
+        guard let panel else { return false }
+        panel.orderOut(nil)
+        self.panel = nil
+        return true
     }
 
     private func scheduleDismiss() {
@@ -131,7 +138,11 @@ final class CaptureThumbnail {
             panel.animator().setFrame(target, display: true)
             panel.animator().alphaValue = 0
         } completionHandler: {
-            MainActor.assumeIsolated { self.close() }
+            MainActor.assumeIsolated {
+                // A newer capture may have replaced it while it slid out.
+                guard self.panel === panel else { return }
+                self.close()
+            }
         }
     }
 }

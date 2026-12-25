@@ -63,7 +63,12 @@ enum ScreenshotAnnotationRenderer {
         pixelatedSource: (Double) -> CGImage?
     ) {
         if annotation.kind == .redact {
-            guard let pixelated = pixelatedSource(annotation.blurRadius) else { return }
+            guard let pixelated = pixelatedSource(annotation.blurRadius) else {
+                // Never show what was meant to be hidden.
+                context.setFillColor(CGColor(gray: 0, alpha: 1))
+                context.fill(annotation.rect.standardized)
+                return
+            }
             context.clip(to: annotation.rect.standardized)
             context.interpolationQuality = .none
             context.draw(pixelated, in: CGRect(origin: .zero, size: canvasSize))

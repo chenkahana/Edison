@@ -14,9 +14,19 @@ enum ImageStore {
 
     /// Writes image data to disk and returns the relative filename.
     static func save(imageData: Data, id: UUID) throws -> String {
+        try save(id: id) { try imageData.write(to: $0) }
+    }
+
+    /// Lets `write` create the image file and returns its relative filename. An image already saved under `id` is
+    /// replaced only once the new file is complete.
+    static func save(id: UUID, write: (URL) throws -> Void) throws -> String {
         let filename = "\(id.uuidString).png"
+        let partial = imagesDirectoryURL.appendingPathComponent("\(UUID().uuidString)-partial.png")
+        defer { try? FileManager.default.removeItem(at: partial) }
+        try write(partial)
         let url = imagesDirectoryURL.appendingPathComponent(filename)
-        try imageData.write(to: url, options: .atomic)
+        guard rename(partial.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        pixelSizeCache.removeObject(forKey: filename as NSString)
         return filename
     }
 
@@ -59,6 +69,32 @@ enum ImageStore {
         let url = imagesDirectoryURL.appendingPathComponent(relativePath)
         pixelSizeCache.removeObject(forKey: relativePath as NSString)
         try? FileManager.default.removeItem(at: url)
+    }
+
+    /// Removes image files no item refers to. Does nothing for an empty history, which may be one that failed to load,
+    /// and leaves recent files alone, since a new capture may not be in `items` yet.
+    static func reconcile(items: [ClipboardItem], in directory: URL = imagesDirectoryURL, now: Date = .now) {
+        guard !items.isEmpty else { return }
+        var livePaths = Set<String>()
+        for case let .image(image) in items.map(\.payload) {
+            livePaths.formUnion([image.imagePath, image.thumbnailPath])
+        }
+        DispatchQueue.global(qos: .utility).async {
+            removeFiles(notIn: livePaths, from: directory, olderThan: now.addingTimeInterval(-3600))
+        }
+    }
+
+    static func removeFiles(notIn livePaths: Set<String>, from directory: URL, olderThan cutoff: Date) {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        for file in files where file.pathExtension == "png" && !livePaths.contains(file.lastPathComponent) {
+            guard let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                  modified < cutoff else { continue }
+            try? FileManager.default.removeItem(at: file)
+        }
     }
 
     /// Called during Codable migration: persists inline Data blobs to disk and returns the new paths.

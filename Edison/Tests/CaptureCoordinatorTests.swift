@@ -14,13 +14,13 @@ struct CaptureCoordinatorTests {
     @MainActor
     private func makeCoordinator(
         addToHistory: @escaping (ClipboardItem) -> Void = { _ in },
-        suppressClipboardPayload: @escaping (ClipboardPayload) -> Void = { _ in }
+        writeToClipboard: @escaping (Data) -> Void = { _ in }
     ) -> CaptureCoordinator {
         CaptureCoordinator(
             captureEngine: CaptureEngine(),
             windowRouter: nil,
             addToHistory: addToHistory,
-            suppressClipboardPayload: suppressClipboardPayload,
+            writeToClipboard: writeToClipboard,
             historyItems: { [] },
             setHistoryItems: { _ in },
             promoteItemToFront: { _ in },
@@ -47,7 +47,7 @@ struct CaptureCoordinatorTests {
             addToHistory: { item in
                 historyReceived.append(item)
             },
-            suppressClipboardPayload: { _ in },
+            writeToClipboard: { _ in },
             historyItems: { historyReceived },
             setHistoryItems: { historyReceived = $0 },
             promoteItemToFront: { _ in },
@@ -96,15 +96,15 @@ struct CaptureCoordinatorTests {
                 "activeScreenshotSession must remain nil on failure")
     }
 
-    // MARK: - W4b.2 Test 3: commitScreenshotSession calls addToHistory and suppressClipboardPayload
+    // MARK: - W4b.2 Test 3: commitScreenshotSession calls addToHistory and writeToClipboard
 
     /// Verifies that commitScreenshotSession with copyToClipboard: true
     /// invokes both addToHistory (via persistScreenshotImage) and
-    /// suppressClipboardPayload (via writeImageDataToClipboard), and that
-    /// addToHistory is called before suppressClipboardPayload.
+    /// writeToClipboard, and that
+    /// addToHistory is called before writeToClipboard.
     @MainActor
-    @Test("commitScreenshotSession calls addToHistory then suppressClipboardPayload when copyToClipboard is true")
-    func commitScreenshotSessionCallsAddToHistoryAndSuppressPayload() {
+    @Test("commitScreenshotSession calls addToHistory then writeToClipboard when copyToClipboard is true")
+    func commitScreenshotSessionCallsAddToHistoryAndWritesToClipboard() {
         var events: [String] = []
         var storedItems: [ClipboardItem] = []
 
@@ -115,8 +115,8 @@ struct CaptureCoordinatorTests {
                 events.append("addToHistory")
                 storedItems.append(item)
             },
-            suppressClipboardPayload: { _ in
-                events.append("suppress")
+            writeToClipboard: { _ in
+                events.append("write")
             },
             historyItems: { storedItems },
             setHistoryItems: { storedItems = $0 },
@@ -140,15 +140,15 @@ struct CaptureCoordinatorTests {
 
         #expect(events.contains("addToHistory"),
                 "addToHistory must be called during commitScreenshotSession")
-        #expect(events.contains("suppress"),
-                "suppressClipboardPayload must be called when copyToClipboard is true")
+        #expect(events.contains("write"),
+                "writeToClipboard must be called when copyToClipboard is true")
 
         // addToHistory (inside persistScreenshotImage) happens before
-        // suppressClipboardPayload (inside writeImageDataToClipboard).
+        // writeToClipboard.
         let addIdx = events.firstIndex(of: "addToHistory")
-        let suppressIdx = events.firstIndex(of: "suppress")
-        if let a = addIdx, let s = suppressIdx {
-            #expect(a < s, "addToHistory must be called before suppressClipboardPayload")
+        let writeIdx = events.firstIndex(of: "write")
+        if let a = addIdx, let s = writeIdx {
+            #expect(a < s, "addToHistory must be called before writeToClipboard")
         }
     }
 }
@@ -164,13 +164,13 @@ final class CaptureCoordinatorTests: XCTestCase {
     @MainActor
     private func makeCoordinator(
         addToHistory: @escaping (ClipboardItem) -> Void = { _ in },
-        suppressClipboardPayload: @escaping (ClipboardPayload) -> Void = { _ in }
+        writeToClipboard: @escaping (Data) -> Void = { _ in }
     ) -> CaptureCoordinator {
         CaptureCoordinator(
             captureEngine: CaptureEngine(),
             windowRouter: nil,
             addToHistory: addToHistory,
-            suppressClipboardPayload: suppressClipboardPayload,
+            writeToClipboard: writeToClipboard,
             historyItems: { [] },
             setHistoryItems: { _ in },
             promoteItemToFront: { _ in },
@@ -192,7 +192,7 @@ final class CaptureCoordinatorTests: XCTestCase {
             addToHistory: { item in
                 historyReceived.append(item)
             },
-            suppressClipboardPayload: { _ in },
+            writeToClipboard: { _ in },
             historyItems: { historyReceived },
             setHistoryItems: { historyReceived = $0 },
             promoteItemToFront: { _ in },
@@ -237,10 +237,10 @@ final class CaptureCoordinatorTests: XCTestCase {
                      "activeScreenshotSession must remain nil on failure")
     }
 
-    // MARK: - W4b.2 Test 3: commitScreenshotSession calls addToHistory and suppressClipboardPayload
+    // MARK: - W4b.2 Test 3: commitScreenshotSession calls addToHistory and writeToClipboard
 
     @MainActor
-    func testCommitScreenshotSessionCallsAddToHistoryAndSuppressPayload() {
+    func testCommitScreenshotSessionCallsAddToHistoryAndWritesToClipboard() {
         var events: [String] = []
         var storedItems: [ClipboardItem] = []
 
@@ -251,8 +251,8 @@ final class CaptureCoordinatorTests: XCTestCase {
                 events.append("addToHistory")
                 storedItems.append(item)
             },
-            suppressClipboardPayload: { _ in
-                events.append("suppress")
+            writeToClipboard: { _ in
+                events.append("write")
             },
             historyItems: { storedItems },
             setHistoryItems: { storedItems = $0 },
@@ -276,13 +276,13 @@ final class CaptureCoordinatorTests: XCTestCase {
 
         XCTAssertTrue(events.contains("addToHistory"),
                       "addToHistory must be called during commitScreenshotSession")
-        XCTAssertTrue(events.contains("suppress"),
-                      "suppressClipboardPayload must be called when copyToClipboard is true")
+        XCTAssertTrue(events.contains("write"),
+                      "writeToClipboard must be called when copyToClipboard is true")
 
         let addIdx = events.firstIndex(of: "addToHistory")
-        let suppressIdx = events.firstIndex(of: "suppress")
-        if let a = addIdx, let s = suppressIdx {
-            XCTAssertLessThan(a, s, "addToHistory must be called before suppressClipboardPayload")
+        let writeIdx = events.firstIndex(of: "write")
+        if let a = addIdx, let s = writeIdx {
+            XCTAssertLessThan(a, s, "addToHistory must be called before writeToClipboard")
         }
     }
 }

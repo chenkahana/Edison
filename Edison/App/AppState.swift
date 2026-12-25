@@ -9,8 +9,7 @@ final class AppState: ObservableObject {
 
     // MARK: - Delegated clipboard/history state
 
-    /// The coordinator owns historyItems, deletedItemForUndo, showDeleteUndoToast,
-    /// and suppressedClipboardPayloads. AppState re-emits coordinator's objectWillChange
+    /// The coordinator owns historyItems, deletedItemForUndo and showDeleteUndoToast. AppState re-emits coordinator's objectWillChange
     /// so existing view bindings (which observe AppState) continue to trigger re-renders.
     private let clipboardCoordinator: ClipboardCoordinator
     private var coordinatorCancellable: AnyCancellable?
@@ -48,11 +47,11 @@ final class AppState: ObservableObject {
     func addFileReferenceToHistory(_ file: URL) -> HubFileImportOutcome {
         guard let url = HubFileImportOutcome.localReference(file), !url.hasDirectoryPath else { return .rejected }
         if historyItems.contains(where: { item in
-            guard case .fileURL(let stored) = item.payload else { return false }
+            guard case .fileURL(let stored) = item.payload, item.otherFileURLs == nil else { return false }
             return stored.standardizedFileURL.path == url.path
         }) { return .duplicate }
-        let item = ClipboardItem(payload: .fileURL(url))
-        clipboardCoordinator.addToHistory(item, source: .internalAction)
+        let item = ClipboardItem(payload: .fileURL(url), fileBookmarks: FileBookmarks.make(for: [url]))
+        clipboardCoordinator.addToHistory(item)
         return historyItems.contains(where: { $0.id == item.id }) ? .added : .rejected
     }
 
@@ -158,6 +157,9 @@ final class AppState: ObservableObject {
     private(set) var lastActiveApp: NSRunningApplication?
     private var pasteBackTargetApp: NSRunningApplication?
     private(set) var isPasteInFlight = false
+    /// Where the last deleted item sat in each collection, by collection ID.
+    private var collectionPositionsForUndo: [UUID: Int] = [:]
+    private var retentionTimer: Timer?
     private var activeAppObserver: NSObjectProtocol?
     private var shortcutActionRequestObserver: NSObjectProtocol?
 
@@ -247,19 +249,38 @@ final class AppState: ObservableObject {
         intelligence.applyUpdate = { [weak self] itemID, update in
             self?.clipboardCoordinator.updateIntelligence(itemID: itemID, update)
         }
+        coordinator.onItemsReplaced = { [weak self] replacedIDs, newID in
+            guard let self else { return }
+            for index in self.collections.indices {
+                guard let position = self.collections[index].itemIDs.firstIndex(where: replacedIDs.contains) else { continue }
+                self.collections[index].itemIDs[position] = newID
+                self.collections[index].itemIDs.removeAll(where: replacedIDs.contains)
+            }
+        }
         coordinator.onItemDeleted = { [weak self] itemID in
             guard let self else { return }
-            for idx in self.collections.indices {
-                self.collections[idx].itemIDs.removeAll { $0 == itemID }
+            self.collectionPositionsForUndo = [:]
+            for index in self.collections.indices {
+                guard let position = self.collections[index].itemIDs.firstIndex(of: itemID) else { continue }
+                self.collectionPositionsForUndo[self.collections[index].id] = position
+                self.collections[index].itemIDs.removeAll { $0 == itemID }
             }
+        }
+        coordinator.onDeleteUndone = { [weak self] itemID in
+            guard let self else { return }
+            for (collectionID, position) in self.collectionPositionsForUndo {
+                guard let index = self.collections.firstIndex(where: { $0.id == collectionID }) else { continue }
+                self.collections[index].itemIDs.insert(itemID, at: min(position, self.collections[index].itemIDs.count))
+            }
+            self.collectionPositionsForUndo = [:]
         }
 
         // Wire capture coordinator closures (closures reference self, safe now).
         captureCoordinator.addToHistory = { [weak self] item in
-            self?.clipboardCoordinator.addToHistory(item, source: .internalAction)
+            self?.clipboardCoordinator.addToHistory(item)
         }
-        captureCoordinator.suppressClipboardPayload = { [weak self] payload in
-            self?.clipboardCoordinator.suppressPayload(payload)
+        captureCoordinator.writeToClipboard = { [weak self] pngData in
+            self?.clipboardCoordinator.writeScreenshotToClipboard(pngData)
         }
         captureCoordinator.historyItems = { [weak self] in
             self?.clipboardCoordinator.historyItems ?? []
@@ -284,7 +305,13 @@ final class AppState: ObservableObject {
             let screen = NSScreen.screens.first {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == displayID
             }
-            self.captureThumbnail.show(pngData: pngData, fileName: session.draft.fileNameHint, on: screen, fadeIn: fadeIn) { [weak self] in
+            self.captureThumbnail.show(
+                pngData: pngData,
+                image: session.decodedImage,
+                fileName: session.draft.fileNameHint,
+                on: screen,
+                fadeIn: fadeIn
+            ) { [weak self] in
                 // A click on the thumbnail carries it from the thumbnail's frame to the editor canvas.
                 self?.captureCoordinator.openEditor(for: session.duplicateForEditing(), from: .thumbnail)
             }
@@ -297,6 +324,7 @@ final class AppState: ObservableObject {
             // Clicks on the landing spot retarget the carrier; a right swipe takes the thumbnail from the carrier.
             self.captureThumbnail.hold(
                 pngData: pngData,
+                image: session.decodedImage,
                 fileName: session.draft.fileNameHint,
                 on: screen,
                 onOpen: { [weak self] in
@@ -307,6 +335,7 @@ final class AppState: ObservableObject {
                 }
             )
         }
+        captureCoordinator.thumbnailClose = { [weak self] in self?.captureThumbnail.close() ?? false }
         captureCoordinator.thumbnailReveal = { [weak self] frame in
             self?.captureThumbnail.reveal(atGlobalFrame: frame)
         }
@@ -353,15 +382,23 @@ final class AppState: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.clipboardCoordinator.setHistoryItems(loadedItems)
-                self.clipboardCoordinator.reconcileRepresentationStore()
+                self.clipboardCoordinator.reconcileStoredFiles()
                 self.clipboardCoordinator.reconcileIntelligenceVectors()
                 self.collections = loadedCollections
                 // Applies retention while the app wasn't running, not just when settings are saved.
                 self.clipboardCoordinator.trimHistoryToSettingsLimit()
+                if self.settingsStore.isHistoryPaused { self.setHistoryPaused(true) }
                 self.clipboardCoordinator.startMonitor()
                 self.intelligence.start()
             }
         }
+
+        // Copies also apply the age limit; this covers a Mac left alone. An overdue timer fires on wake.
+        let retentionTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.clipboardCoordinator.trimHistoryToSettingsLimit() }
+        }
+        retentionTimer.tolerance = 300
+        self.retentionTimer = retentionTimer
 
         hotKeyCenter.updateHandler { [weak self] action in
             Task { @MainActor in
@@ -399,6 +436,12 @@ final class AppState: ObservableObject {
 
     /// Writes any history save still waiting in `HistoryStore` before the app quits.
     func flushHistory() {
+        do {
+            try captureCoordinator.saveUnsavedEdits()
+        } catch {
+            Log.capture.error("Couldn't save unsaved edits – \(error.localizedDescription)")
+        }
+        clipboardCoordinator.finishPendingDelete()
         historyStore.flush()
     }
 
@@ -418,6 +461,7 @@ final class AppState: ObservableObject {
     // mid-session (e.g. during unit tests).
     deinit {
         // Coordinator handles clipboardMonitor.stop() in its own cleanup.
+        retentionTimer?.invalidate()
         if let shortcutActionRequestObserver {
             NotificationCenter.default.removeObserver(shortcutActionRequestObserver)
         }
@@ -683,6 +727,7 @@ final class AppState: ObservableObject {
             closeEditorImmediately()
             return
         }
+        activeScreenshotSession.commitTextDraft(style: settings.editor.defaultStyle)
         if activeScreenshotSession.hasUnsavedChanges {
             showEditorDiscardAlert = true
             return
@@ -753,9 +798,9 @@ final class AppState: ObservableObject {
         if let url = item.linkURL {
             dismissHub()
             NSWorkspace.shared.open(url)
-        } else if case let .fileURL(url) = item.payload {
+        } else if case .fileURL = item.payload {
             dismissHub()
-            NSWorkspace.shared.activateFileViewerSelecting([url])
+            NSWorkspace.shared.activateFileViewerSelecting(FileBookmarks.readableURLs(for: item))
         } else if case .image = item.payload {
             editImageItem(itemID: itemID)
         }
@@ -764,6 +809,7 @@ final class AppState: ObservableObject {
     func setHistoryPaused(_ paused: Bool) {
         isHistoryPaused = paused
         clipboardMonitor.isPaused = paused
+        if enableRuntimeServices { settingsStore.isHistoryPaused = paused }
         NotificationCenter.default.post(name: .edisonHistoryPauseChanged, object: paused)
     }
 
@@ -891,6 +937,9 @@ final class AppState: ObservableObject {
         if let frontmostApplication,
            frontmostApplication.bundleIdentifier != Bundle.main.bundleIdentifier {
             pasteBackTargetApp = frontmostApplication
+        } else if NSApp.mainWindow?.isVisible == true {
+            // The editor or Settings is in front. The Hub is never the main window.
+            pasteBackTargetApp = .current
         } else {
             pasteBackTargetApp = lastActiveApp
         }
@@ -975,6 +1024,15 @@ final class AppState: ObservableObject {
             writeItemToClipboard: { [weak self] item, mode in
                 self?.clipboardCoordinator.writeItemToClipboard(item, mode: mode) ?? false
             },
+            dispatchPaste: { [weak self] pid in
+                guard pid == ProcessInfo.processInfo.processIdentifier else {
+                    PasteBackCoordinator.dispatchPaste(to: pid)
+                    return
+                }
+                if !NSApp.sendAction(#selector(NSText.paste(_:)), to: nil, from: nil) {
+                    self?.messageHUD.show(message: "Copied. There's no text field here to paste into.")
+                }
+            },
             closeHub: { [weak self] in
                 self?.windowRouter?.dismissHubForPasteBack()
             }
@@ -1006,7 +1064,8 @@ final class AppState: ObservableObject {
         case let .image(image):
             let data = try ImageStore.load(relativePath: image.imagePath)
             return (.data(data), "\(baseName).png", .png)
-        case let .fileURL(url):
+        case .fileURL:
+            let url = FileBookmarks.readableURLs(for: item)[0]
             let filename = url.lastPathComponent.isEmpty ? baseName : url.lastPathComponent
             let contentType = UTType(filenameExtension: url.pathExtension) ?? .data
             return (.file(url), filename, contentType)
@@ -1043,8 +1102,8 @@ final class AppState: ObservableObject {
             )
             try data.write(to: url, options: .atomic)
             return [url]
-        case let .fileURL(url):
-            return [url]
+        case .fileURL:
+            return FileBookmarks.readableURLs(for: item)
         }
     }
 

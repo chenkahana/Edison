@@ -117,6 +117,8 @@ final class HistoryStore {
 
     private func loadSync() -> HistorySnapshot {
         guard let data = try? Data(contentsOf: fileURL) else {
+            // Unreadable is not the same as missing: the next save must not replace it.
+            if FileManager.default.fileExists(atPath: fileURL.path) { quarantineCorruptFile() }
             return HistorySnapshot(items: [], collections: [])
         }
 
@@ -131,6 +133,14 @@ final class HistoryStore {
             quarantineCorruptFile()
             return HistorySnapshot(items: [], collections: [])
         }
+    }
+
+    /// A history that couldn't be loaded was set aside. It still refers to image and rich text files.
+    var hasQuarantinedHistory: Bool {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            atPath: fileURL.deletingLastPathComponent().path
+        )) ?? []
+        return files.contains { $0.hasPrefix("history.corrupt") }
     }
 
     private func quarantineCorruptFile() {

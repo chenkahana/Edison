@@ -11,7 +11,7 @@ import OSLog
 //
 // Created and owned by AppState. AppState preserves its public API by
 // delegating to this coordinator. The clipboard seam is explicit: two
-// injected closures (addToHistory, suppressClipboardPayload) allow
+// injected closures (addToHistory, writeToClipboard) allow
 // CaptureCoordinator to call back into ClipboardCoordinator through AppState
 // without a direct dependency between the two coordinators.
 
@@ -43,9 +43,8 @@ final class CaptureCoordinator: ObservableObject {
     /// Called when a screenshot becomes a ClipboardItem in history.
     var addToHistory: (ClipboardItem) -> Void
 
-    /// Called when writing image data to the pasteboard so the clipboard
-    /// monitor skips the re-ingestion of that payload.
-    var suppressClipboardPayload: (ClipboardPayload) -> Void
+    /// Copies a screenshot's PNG without recording it in history a second time.
+    var writeToClipboard: (Data) -> Void
 
     /// Called when the coordinator needs to look up an existing item in history
     /// (for in-place update during commit). Injected by AppState.
@@ -71,6 +70,9 @@ final class CaptureCoordinator: ObservableObject {
     var thumbnailHold: (ScreenshotSession, Data, CGDirectDisplayID?) -> Void = { _, _, _ in }
     /// Reveals the held thumbnail. A non-nil frame moves it first. AppState wires this to `CaptureThumbnail.reveal`.
     var thumbnailReveal: (CGRect?) -> Void = { _ in }
+    /// Closes the thumbnail and says whether there was one. AppState wires this to `CaptureThumbnail.close`.
+    var thumbnailClose: () -> Bool = { false }
+    private var isClearingScreen = false
 
     /// Shows the floating thumbnail for a capture that went to history instead of the editor. The last
     /// argument asks for the opacity-only fade (Reduce Motion or a fallback) rather than a carrier landing.
@@ -113,7 +115,7 @@ final class CaptureCoordinator: ObservableObject {
         imageStore: ImageStore.Type = ImageStore.self,
         windowRouter: WindowRouter?,
         addToHistory: @escaping (ClipboardItem) -> Void = { _ in },
-        suppressClipboardPayload: @escaping (ClipboardPayload) -> Void = { _ in },
+        writeToClipboard: @escaping (Data) -> Void = { _ in },
         historyItems: @escaping () -> [ClipboardItem] = { [] },
         setHistoryItems: @escaping ([ClipboardItem]) -> Void = { _ in },
         promoteItemToFront: @escaping (UUID) -> Void = { _ in },
@@ -126,7 +128,7 @@ final class CaptureCoordinator: ObservableObject {
         self.imageStore = imageStore
         self.windowRouter = windowRouter
         self.addToHistory = addToHistory
-        self.suppressClipboardPayload = suppressClipboardPayload
+        self.writeToClipboard = writeToClipboard
         self.historyItems = historyItems
         self.setHistoryItems = setHistoryItems
         self.promoteItemToFront = promoteItemToFront
@@ -179,6 +181,7 @@ final class CaptureCoordinator: ObservableObject {
 
     /// Quits and relaunches Edison so a Screen Recording grant made after launch takes effect.
     func quitAndReopen() {
+        SingleInstance.willRelaunch()
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { _, _ in }
@@ -192,8 +195,15 @@ final class CaptureCoordinator: ObservableObject {
     }
 
     func startCapture(_ request: CaptureRequest) async {
+        guard !isClearingScreen, !captureEngine.focusOpenSelection() else { return }
         // A new capture during travel ends the old carrier at its end state; the new one starts over.
         interruptCarrier()
+        if thumbnailClose() {
+            // The closed thumbnail stays in the screen's pixels until the next redraw.
+            isClearingScreen = true
+            try? await Task.sleep(for: .milliseconds(60))
+            isClearingScreen = false
+        }
         screenRecordingAccessGranted = CGPreflightScreenCaptureAccess()
         let result = await captureEngine.capture(request, settings: currentSettings())
         await handleCaptureResult(result)
@@ -213,17 +223,35 @@ final class CaptureCoordinator: ObservableObject {
                 captureRect: rect
             )
             let session = ScreenshotSession(draft: draft)
-
             let copies = settings.capture.defaultResult == .copyAndOpenEditor
+            let savesNow = copies || !settings.capture.openEditorAfterCapture
+            async let decoding = Task.detached(priority: .userInitiated) { ImageProcessing.decodedImage(from: data) }.value
+            async let saving = Task.detached(priority: .userInitiated) {
+                savesNow ? ImageProcessing.prepareImagePayload(from: data) : nil
+            }.value
+            let (decoded, prepared) = await (decoding, saving)
+            // Kept until the thumbnail or the editor holds it.
+            let image = decoded.map { NSImage(cgImage: $0, size: NSImage(data: data)?.size ?? .zero) }
+            session.decodedImage = image
+            defer { withExtendedLifetime(image) {} }
+
+            guard keepUnsavedEdits() else {
+                if let prepared {
+                    imageStore.delete(relativePath: prepared.imagePath)
+                    imageStore.delete(relativePath: prepared.thumbnailPath)
+                }
+                return
+            }
+
             if settings.capture.openEditorAfterCapture {
                 if copies {
-                    persistAndCopy(session, copyToClipboard: true)
+                    persistAndCopy(session, copyToClipboard: true, prepared: prepared)
                 }
                 openEditor(for: session, from: .selection)
             } else {
                 // Like ⇧⌘5: the capture goes to history (and the clipboard) and a thumbnail offers the editor.
                 activeScreenshotSession = session
-                commitScreenshotSession(session, copyToClipboard: copies)
+                commitScreenshotSession(session, copyToClipboard: copies, prepared: prepared)
                 lastScreenshotSession = session.duplicateForEditing()
                 windowRouter?.yieldFocusIfIdle()
                 showThumbnailWithCarrier(session, data: data, displayID: displayID, selection: rect)
@@ -248,7 +276,17 @@ final class CaptureCoordinator: ObservableObject {
         }
     }
 
-    func openEditor(for session: ScreenshotSession, from source: CarrierSource = .none) {
+    func openEditor(for requestedSession: ScreenshotSession, from source: CarrierSource = .none) {
+        var session = requestedSession
+        if let open = activeScreenshotSession, open !== session {
+            open.commitTextDraft(style: currentSettings().editor.defaultStyle)
+            if open.id == session.id, open.hasUnsavedChanges {
+                // The same capture is already open with edits; reopening it must not start over.
+                session = open
+            } else {
+                guard keepUnsavedEdits() else { return }
+            }
+        }
         activeScreenshotSession = session
         lastScreenshotSession = session.duplicateForEditing()
         // A click on the held thumbnail while the carrier is still landing: the carrier keeps its current
@@ -268,7 +306,7 @@ final class CaptureCoordinator: ObservableObject {
 
         let sourceData = session.draft.baseImageData
         let screen = Self.screen(for: session.draft.captureDisplayID) ?? NSScreen.main
-        let image = Self.cgImage(from: sourceData)
+        let image = session.baseCGImage
         let start: CGRect?
         if source == .selection {
             start = session.draft.captureRect.map { CaptureCarrierGeometry.startFrame(selection: $0) }
@@ -321,7 +359,7 @@ final class CaptureCoordinator: ObservableObject {
         // An editor opened while this capture was being taken may still be waiting for its own landing.
         interruptCarrier()
         let screen = Self.screen(for: displayID)
-        let image = Self.cgImage(from: data)
+        let image = session.decodedImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         let thumbnail = CaptureThumbnail.frame(pngData: data, on: screen)
         let displayFrame = screen?.frame
         let route = CaptureCarrierPlan.route(
@@ -481,27 +519,57 @@ final class CaptureCoordinator: ObservableObject {
         }
     }
 
-    private static func cgImage(from data: Data) -> CGImage? {
-        NSImage(data: data)?.cgImage(forProposedRect: nil, context: nil, hints: nil)
-    }
-
-    func commitScreenshotSession(_ session: ScreenshotSession, copyToClipboard: Bool) {
-        guard persistAndCopy(session, copyToClipboard: copyToClipboard) else { return }
+    func commitScreenshotSession(
+        _ session: ScreenshotSession,
+        copyToClipboard: Bool,
+        prepared: ClipboardImageData? = nil
+    ) {
+        guard persistAndCopy(session, copyToClipboard: copyToClipboard, prepared: prepared) else { return }
         if currentSettings().editor.closeAfterCopySave {
             closeEditor()
         }
     }
 
+    /// Puts the open screenshot's unsaved edits in history before it is replaced or Edison quits. They become a new
+    /// item, because nobody asked for the original to be overwritten.
+    func saveUnsavedEdits() throws {
+        guard let session = activeScreenshotSession else { return }
+        session.commitTextDraft(style: currentSettings().editor.defaultStyle)
+        guard session.hasUnsavedChanges else { return }
+        let item = try persistScreenshotImage(try session.renderedPNGData(), existingItemID: nil)
+        session.recordCommit(itemID: item.id)
+    }
+
+    /// Returns false if the open screenshot has edits that couldn't be saved, and must stay open.
+    private func keepUnsavedEdits() -> Bool {
+        do {
+            try saveUnsavedEdits()
+            return true
+        } catch {
+            presentError(error, "Couldn't Save Your Edits")
+            return false
+        }
+    }
+
+    /// `prepared` holds the files of an unedited capture that were already saved in the background.
     @discardableResult
-    private func persistAndCopy(_ session: ScreenshotSession, copyToClipboard: Bool) -> Bool {
+    private func persistAndCopy(
+        _ session: ScreenshotSession,
+        copyToClipboard: Bool,
+        prepared: ClipboardImageData? = nil
+    ) -> Bool {
         do {
             let pngData = try session.renderedPNGData()
-            let item = try persistScreenshotImage(pngData, existingItemID: session.committedItemID)
+            let item = try persistScreenshotImage(
+                pngData,
+                existingItemID: session.committedItemID,
+                prepared: prepared
+            )
             session.recordCommit(itemID: item.id)
             lastScreenshotSession = session.duplicateForEditing()
 
             if copyToClipboard {
-                writeImageDataToClipboard(pngData, payload: item.payload)
+                writeToClipboard(pngData)
             }
             return true
         } catch {
@@ -510,8 +578,12 @@ final class CaptureCoordinator: ObservableObject {
         }
     }
 
-    private func persistScreenshotImage(_ data: Data, existingItemID: UUID?) throws -> ClipboardItem {
-        guard let prepared = ImageProcessing.prepareImagePayload(from: data, id: existingItemID ?? UUID()) else {
+    private func persistScreenshotImage(
+        _ data: Data,
+        existingItemID: UUID?,
+        prepared: ClipboardImageData? = nil
+    ) throws -> ClipboardItem {
+        guard let prepared = prepared ?? ImageProcessing.prepareImagePayload(from: data, id: existingItemID ?? UUID()) else {
             throw CocoaError(.fileWriteUnknown)
         }
 
@@ -543,13 +615,6 @@ final class CaptureCoordinator: ObservableObject {
         let item = ClipboardItem(payload: .image(prepared))
         addToHistory(item)
         return item
-    }
-
-    private func writeImageDataToClipboard(_ data: Data, payload: ClipboardPayload) {
-        suppressClipboardPayload(payload)
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        _ = pasteboard.setData(data, forType: .png)
     }
 
     /// A floating prompt, not `NSAlert.runModal()`: this fires from a hotkey while another app is
