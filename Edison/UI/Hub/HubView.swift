@@ -286,6 +286,18 @@ struct HubView: View {
                 onCancel: cancelOrClose
             )
 
+            if appState.historyLoadHealth != .complete {
+                Label(
+                    appState.historyLoadHealth == .partial
+                        ? "Some history couldn't be read. Recording and saving are off to protect your history."
+                        : "History couldn't be opened. Recording and saving are off to protect your history.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(HubTheme.TypeRamp.size13Regular)
+                .foregroundStyle(HubTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+
             if !appState.isAccessibilityTrusted && !accessibilityBannerDismissed {
                 HubAccessibilityBanner(
                     onOpenSettings: { appState.requestAccessibilityAccess() },

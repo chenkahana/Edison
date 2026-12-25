@@ -6,6 +6,44 @@ private struct HistorySnapshot: Codable {
     let collections: [ItemCollection]
 }
 
+struct HistoryLoadResult {
+    enum Health: Equatable {
+        case complete
+        case partial
+        case unreadable
+    }
+
+    let items: [ClipboardItem]
+    let collections: [ItemCollection]
+    let health: Health
+}
+
+private struct RecoverableEntry<Value: Decodable>: Decodable {
+    let value: Value?
+
+    init(from decoder: Decoder) {
+        value = try? Value(from: decoder)
+    }
+}
+
+private struct RecoverableHistorySnapshot: Decodable {
+    private enum CodingKeys: CodingKey { case items, collections }
+
+    let items: [ClipboardItem]
+    let collections: [ItemCollection]
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let recoveredItems = try? container.decode([RecoverableEntry<ClipboardItem>].self, forKey: .items)
+        let recoveredCollections = try? container.decode([RecoverableEntry<ItemCollection>].self, forKey: .collections)
+        guard recoveredItems != nil || recoveredCollections != nil else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "No history arrays"))
+        }
+        items = recoveredItems?.compactMap(\.value) ?? []
+        collections = recoveredCollections?.compactMap(\.value) ?? []
+    }
+}
+
 /// Saves are cheap for the caller: `save` only hands the value snapshot to `ioQueue`. Encoding and the atomic write
 /// happen there, after `saveDelay`, and a burst of saves inside that window writes once, with the latest snapshot.
 /// `flush()` (and `waitUntilIdle()`) writes any pending snapshot right away; the app calls it when it quits.
@@ -31,6 +69,7 @@ final class HistoryStore {
     // State below is read and written only on `ioQueue`.
     private var pendingSnapshot: HistorySnapshot?
     private var pendingGeneration = 0
+    private var loadHealth: HistoryLoadResult.Health?
 
     /// Test seams, called on `ioQueue`: `onEncode` gets whether encoding ran on the main thread, `onWrite` follows
     /// each write to disk.
@@ -49,21 +88,34 @@ final class HistoryStore {
     }
 
     func loadAsync(_ completion: @escaping ([ClipboardItem], [ItemCollection]) -> Void) {
+        loadAsync { result in completion(result.items, result.collections) }
+    }
+
+    func loadAsync(_ completion: @escaping (HistoryLoadResult) -> Void) {
         let signposter = Log.performance
         let state = signposter.beginInterval("History Load")
         ioQueue.async { [weak self] in
             guard let self else { return }
-            let snapshot = self.loadSync()
+            let result = self.readHistory()
+            self.loadHealth = result.health
             DispatchQueue.main.async {
                 signposter.endInterval("History Load", state)
-                completion(snapshot.items, snapshot.collections)
+                completion(result)
             }
         }
     }
 
     func load() -> ([ClipboardItem], [ItemCollection]) {
-        let snapshot = loadSync()
-        return (snapshot.items, snapshot.collections)
+        let result = loadWithHealth()
+        return (result.items, result.collections)
+    }
+
+    func loadWithHealth() -> HistoryLoadResult {
+        ioQueue.sync {
+            let result = readHistory()
+            loadHealth = result.health
+            return result
+        }
     }
 
     /// Queues `items` and `collections` to be written. The arrays are copy-on-write values, so this costs the caller
@@ -95,6 +147,9 @@ final class HistoryStore {
     private func writePending() {
         guard let snapshot = pendingSnapshot else { return }
         pendingSnapshot = nil
+        // Never rewrite a file that wasn't fully read, even when the first caller only saves.
+        if loadHealth == nil { loadHealth = readHistory().health }
+        guard loadHealth == .complete else { return }
         let signposter = Log.performance
         let state = signposter.beginInterval("History Save")
         defer { signposter.endInterval("History Save", state) }
@@ -115,27 +170,33 @@ final class HistoryStore {
         }
     }
 
-    private func loadSync() -> HistorySnapshot {
-        guard let data = try? Data(contentsOf: fileURL) else {
-            return HistorySnapshot(items: [], collections: [])
-        }
-
+    /// On ioQueue only. Failed reads and partial decodes leave the exact original bytes in place.
+    private func readHistory() -> HistoryLoadResult {
+        let data: Data
         do {
-            return try decoder.decode(HistorySnapshot.self, from: data)
+            data = try Data(contentsOf: fileURL)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            // A broken symlink is an existing entry, not permission to start a fresh history.
+            let isLink = (try? FileManager.default.destinationOfSymbolicLink(atPath: fileURL.path)) != nil
+            return .init(items: [], collections: [], health: isLink ? .unreadable : .complete)
         } catch {
-            // Backward compatibility for older versions that stored only clipboard items.
-            if let legacyItems = try? decoder.decode([ClipboardItem].self, from: data) {
-                return HistorySnapshot(items: legacyItems, collections: [])
-            }
-
-            quarantineCorruptFile()
-            return HistorySnapshot(items: [], collections: [])
+            Log.store.error("HistoryStore: cannot read history; saving disabled")
+            return .init(items: [], collections: [], health: .unreadable)
         }
-    }
 
-    private func quarantineCorruptFile() {
-        let brokenURL = fileURL.deletingPathExtension().appendingPathExtension("corrupt.json")
-        try? FileManager.default.removeItem(at: brokenURL)
-        try? FileManager.default.moveItem(at: fileURL, to: brokenURL)
+        if let snapshot = try? decoder.decode(HistorySnapshot.self, from: data) {
+            return .init(items: snapshot.items, collections: snapshot.collections, health: .complete)
+        }
+        if let legacyItems = try? decoder.decode([ClipboardItem].self, from: data) {
+            return .init(items: legacyItems, collections: [], health: .complete)
+        }
+        if let snapshot = try? decoder.decode(RecoverableHistorySnapshot.self, from: data) {
+            return .init(items: snapshot.items, collections: snapshot.collections, health: .partial)
+        }
+        if let legacyItems = try? decoder.decode([RecoverableEntry<ClipboardItem>].self, from: data) {
+            return .init(items: legacyItems.compactMap(\.value), collections: [], health: .partial)
+        }
+        Log.store.error("HistoryStore: cannot decode history; saving disabled")
+        return .init(items: [], collections: [], health: .unreadable)
     }
 }

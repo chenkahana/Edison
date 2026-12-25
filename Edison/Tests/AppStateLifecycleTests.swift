@@ -64,6 +64,25 @@ struct AppStateLifecycleTests {
         // If we reach here, no crash occurred — deinit observer cleanup is safe.
     }
 
+    @MainActor
+    @Test("Settings do not trim recovered history or allow intelligence to process it")
+    func degradedHistoryIsNotTrimmedOrProcessed() {
+        let (suiteName, defaults) = makeTestDefaults(label: "AppState.DegradedHistory")
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let app = AppState(enableRuntimeServices: false, settingsStore: SettingsStore(defaults: defaults))
+        let recovered = [makeTextItem("first recovered entry"), makeTextItem("second recovered entry")]
+        app.applyLoadedHistory(.init(items: recovered, collections: [], health: .partial))
+        var settings = app.settings
+        settings.privacy.historyLimit = 1
+        settings.intelligence.isEnabled = true
+        app.save(settings: settings)
+
+        #expect(app.historyItems.map(\.id) == recovered.map(\.id))
+        #expect(app.settings.intelligence.isEnabled)
+        #expect(!app.canRunHistoryServices)
+        #expect(!app.intelligence.isEnabled())
+    }
+
     /// Test 3: Settings round-trip — a setting changed in one AppState instance
     /// is visible in a freshly-constructed AppState reading from the same store.
     @MainActor

@@ -37,6 +37,7 @@ final class AppState: ObservableObject {
     /// Whether Edison may press ⌘V for you; without it, choosing an item only copies it.
     @Published private(set) var isAccessibilityTrusted = true
     @Published private(set) var isHistoryPaused = false
+    @Published private(set) var historyLoadHealth: HistoryLoadResult.Health = .complete
     @Published private(set) var failedShortcutActions: [ShortcutAction] = []
     @Published private(set) var launchAtLoginStatusDescription = "Unavailable"
     @Published private(set) var launchAtLoginErrorMessage: String?
@@ -125,7 +126,7 @@ final class AppState: ObservableObject {
     // MARK: - Services
 
     let shortcutStore = ShortcutStore()
-    let settingsStore = SettingsStore()
+    let settingsStore: SettingsStore
     let hotKeyCenter = HotKeyCenter.shared
     let captureEngine = CaptureEngine()  // retained here for requestScreenRecordingAccess
 
@@ -142,6 +143,8 @@ final class AppState: ObservableObject {
     )
 
     private let enableRuntimeServices: Bool
+    private var hasLoadedHistory = false
+    var canRunHistoryServices: Bool { hasLoadedHistory && historyLoadHealth == .complete }
     private let frontmostApplicationProvider: () -> NSRunningApplication?
     private let pasteBackCoordinatorOverride: PasteBackCoordinator?
     private let accessibilityPromptRequester: () -> Void
@@ -166,6 +169,7 @@ final class AppState: ObservableObject {
     init(
         enableRuntimeServices: Bool = true,
         historyStore: HistoryStore = HistoryStore(),
+        settingsStore: SettingsStore = SettingsStore(),
         frontmostApplicationProvider: @escaping () -> NSRunningApplication? = { NSWorkspace.shared.frontmostApplication },
         pasteBackCoordinatorOverride: PasteBackCoordinator? = nil,
         initialLastActiveApp: NSRunningApplication? = nil,
@@ -176,6 +180,7 @@ final class AppState: ObservableObject {
     ) {
         self.enableRuntimeServices = enableRuntimeServices
         self.historyStore = historyStore
+        self.settingsStore = settingsStore
         self.frontmostApplicationProvider = frontmostApplicationProvider
         self.pasteBackCoordinatorOverride = pasteBackCoordinatorOverride
         self.lastActiveApp = initialLastActiveApp
@@ -236,10 +241,11 @@ final class AppState: ObservableObject {
             self.historyStore.save(items: self.clipboardCoordinator.historyItems, collections: self.collections)
         }
         coordinator.onItemAdded = { [weak self] item in
-            self?.intelligence.itemAdded(item)
+            guard let self, self.canRunHistoryServices else { return }
+            self.intelligence.itemAdded(item)
         }
         intelligence.isEnabled = { [weak self] in
-            self?.settings.intelligence.isEnabled ?? false
+            self.map { $0.canRunHistoryServices && $0.settings.intelligence.isEnabled } ?? false
         }
         intelligence.historyItems = { [weak self] in
             self?.clipboardCoordinator.historyItems ?? []
@@ -349,13 +355,13 @@ final class AppState: ObservableObject {
 
         guard enableRuntimeServices else { return }
 
-        historyStore.loadAsync { [weak self] loadedItems, loadedCollections in
+        historyStore.loadAsync { [weak self] result in
             Task { @MainActor in
                 guard let self else { return }
-                self.clipboardCoordinator.setHistoryItems(loadedItems)
+                self.applyLoadedHistory(result)
+                guard self.canRunHistoryServices else { return }
                 self.clipboardCoordinator.reconcileRepresentationStore()
                 self.clipboardCoordinator.reconcileIntelligenceVectors()
-                self.collections = loadedCollections
                 // Applies retention while the app wasn't running, not just when settings are saved.
                 self.clipboardCoordinator.trimHistoryToSettingsLimit()
                 self.clipboardCoordinator.startMonitor()
@@ -395,6 +401,14 @@ final class AppState: ObservableObject {
                 self?.lastActiveApp = app
             }
         }
+    }
+
+    func applyLoadedHistory(_ result: HistoryLoadResult) {
+        historyLoadHealth = result.health
+        clipboardCoordinator.preservesStoredAssets = result.health != .complete
+        clipboardCoordinator.setHistoryItems(result.items)
+        collections = result.collections
+        hasLoadedHistory = true
     }
 
     /// Writes any history save still waiting in `HistoryStore` before the app quits.
@@ -486,17 +500,18 @@ final class AppState: ObservableObject {
 
     func save(settings: AppSettings) {
         let intelligenceWasEnabled = self.settings.intelligence.isEnabled
+        let launchAtLoginChanged = self.settings.general.launchAtLogin != settings.general.launchAtLogin
         self.settings = settings
         settingsStore.save(settings)
-        if settings.intelligence.isEnabled != intelligenceWasEnabled, enableRuntimeServices {
+        if settings.intelligence.isEnabled != intelligenceWasEnabled, enableRuntimeServices, canRunHistoryServices {
             if settings.intelligence.isEnabled {
                 intelligence.start()
             } else {
                 intelligence.stop()
             }
         }
-        refreshLaunchAtLogin(settings.general.launchAtLogin)
-        clipboardCoordinator.trimHistoryToSettingsLimit()
+        if launchAtLoginChanged { refreshLaunchAtLogin(settings.general.launchAtLogin) }
+        if historyLoadHealth == .complete { clipboardCoordinator.trimHistoryToSettingsLimit() }
     }
 
     /// Remembers the editor's last-used colour and size without the side effects of `save(settings:)`.
@@ -710,6 +725,10 @@ final class AppState: ObservableObject {
     /// Opens any history image in the annotation editor. Saving creates a new history item,
     /// so the original is never overwritten.
     func editImageItem(itemID: UUID) {
+        guard historyLoadHealth == .complete else {
+            messageHUD.show(message: "Editing saved images is off while Edison protects your history.")
+            return
+        }
         guard let item = historyItems.first(where: { $0.id == itemID }),
               case let .image(image) = item.payload else { return }
         do {
