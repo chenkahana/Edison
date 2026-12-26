@@ -1,0 +1,4 @@
+# #172a: where a captured window lifts off. Edison hides this animation from screen capture, so V is built from source with that one setting changed.
+cd ~/t; . ./lib.sh
+for k in 1 2 3 4 5; do fresh; te; echo "place $(./px place com.apple.TextEdit 60 60 420 260)"; [ $k = 1 ] && { ./px lift 1 >/dev/null; ./allow; }; te; ./drive key 13 cto; sleep 1.5; ./px lift 4 > lift-$V-$k.txt & sleep .5; ./click2 250 200 1; sleep 5; [ $k = 1 ] && screencapture -x lift-$V.png
+l=$(grep size lift-$V-$k.txt | awk '$7<1000' | head -1); y=$(echo "$l" | awk '{print $5}'); v=BAD; [ -n "$y" ] && [ "$y" -lt 200 ] && v=OK; [ -z "$y" ] && v="NOT MEASURED"; echo "$V 172a try $k|$v|window at y 60; first seen at: $l | last: $(grep size lift-$V-$k.txt | tail -1) | $(grep -c size lift-$V-$k.txt) positions | images $(q 'len(imgs)')"; done

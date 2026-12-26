@@ -12,9 +12,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: edited-5k, w: 5120, h: 2880, hidpi: 0}
-          - {name: memory, w: 5120, h: 2880, hidpi: 0}
-          - {name: functional, w: 2880, h: 1800, hidpi: 1}
+          - {name: topic, w: 2880, h: 1800, hidpi: 1}
+          - {name: lift, w: 2880, h: 1800, hidpi: 1}
     name: ${{ matrix.name }}
     runs-on: macos-15
     timeout-minutes: 120
@@ -26,6 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Get the builds
         run: |
           mkdir -p ~/builds/head
@@ -36,6 +36,16 @@ jobs:
           xcodebuild build -project Edison.xcodeproj -scheme Edison -destination platform=macOS -configuration Release \
             -derivedDataPath "$RUNNER_TEMP/dd" -quiet CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
           ditto "$RUNNER_TEMP/dd/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/builds/head/Edison - Clipboard Manager.app"
+      - name: Build the three versions with the animation visible to screen capture
+        if: matrix.name == 'lift'
+        run: |
+          for x in 2.5.0:959d463a7afe0550d21d5af7a010327b90e3b930 2.6.3:bfdcceec184a9f4eba3217093ab8e8c2440afa4a head:0ea9cca526152a967f55e44bf515b61c1755c8b0; do
+            v=${x%%:*}; c=${x#*:}; d="$RUNNER_TEMP/src-$v"; mkdir -p "$d" ~/builds/lift-$v; git archive $c | tar -x -C "$d"
+            sed -i '' 's/panel.sharingType = .none/panel.sharingType = .readOnly/' "$d/Edison/UI/EditorUI/CaptureCarrier.swift"
+            echo "$v from $c: $(grep -c 'sharingType = .readOnly' "$d/Edison/UI/EditorUI/CaptureCarrier.swift") line changed"
+            xcodebuild build -project "$d/Edison.xcodeproj" -scheme Edison -destination platform=macOS -configuration Release -derivedDataPath "$RUNNER_TEMP/dd-$v" -quiet CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+            ditto "$RUNNER_TEMP/dd-$v/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/builds/lift-$v/Edison - Clipboard Manager.app"
+          done
       - name: Set up this runner
         run: bash replay/setup.sh ${{ matrix.w }} ${{ matrix.h }} ${{ matrix.hidpi }}
       - name: Replay
@@ -44,6 +54,8 @@ jobs:
           export V R AN
           {
           case $KIND in
+            topic) for V in 2.5.0 2.6.3 head; do run topic; done ;;
+            lift) for V in 2.5.0 2.6.3 head; do bash ~/t/app.sh lift-$V; bash ~/t/lift.sh 2>&1 | grep -v Terminated; done ;;
             edited-5k) for R in 1 2 3; do for V in 2.5.0 2.6.0 2.6.3 head; do run five; done; done ;;
             memory) for R in 1 2; do for AN in on off; do for V in 2.5.0 2.6.3 head; do run memory; done; done; done ;;
             recovery-pause) for V in 2.5.0 2.6.3 head; do R=1; run recovery; done ;;
