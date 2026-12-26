@@ -42,6 +42,8 @@ jobs:
           for x in 2.5.0:959d463a7afe0550d21d5af7a010327b90e3b930 2.6.3:bfdcceec184a9f4eba3217093ab8e8c2440afa4a head:0ea9cca526152a967f55e44bf515b61c1755c8b0; do
             v=${x%%:*}; c=${x#*:}; d="$RUNNER_TEMP/src-$v"; mkdir -p "$d" ~/builds/lift-$v; git archive $c | tar -x -C "$d"
             sed -i '' 's/panel.sharingType = .none/panel.sharingType = .readOnly/' "$d/Edison/UI/EditorUI/CaptureCarrier.swift"
+            perl -0pi -e 's/(        self\.displayFrame = displayFrame\n)/$1        if let log = try? FileHandle(forWritingTo: URL(fileURLWithPath: NSTemporaryDirectory() + "lift.log")) { log.seekToEndOfFile(); log.write(Data("start \\(startGlobal) display \\(displayFrame)\\n".utf8)) }\n/' "$d/Edison/UI/EditorUI/CaptureCarrier.swift"
+            diff <(git show $c:Edison/UI/EditorUI/CaptureCarrier.swift) "$d/Edison/UI/EditorUI/CaptureCarrier.swift" || true
             echo "$v from $c: $(grep -c 'sharingType = .readOnly' "$d/Edison/UI/EditorUI/CaptureCarrier.swift") line changed"
             xcodebuild build -project "$d/Edison.xcodeproj" -scheme Edison -destination platform=macOS -configuration Release -derivedDataPath "$RUNNER_TEMP/dd-$v" -quiet CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
             ditto "$RUNNER_TEMP/dd-$v/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/builds/lift-$v/Edison - Clipboard Manager.app"

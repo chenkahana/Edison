@@ -61,6 +61,7 @@ case "row": // select the outline row holding a text
   print("select", s(e, "AXRole"), AXUIElementSetAttributeValue(e, "AXSelected" as CFString, true as CFBoolean).rawValue)
 case "type":
   for ch in args[2].utf16 { for d in [true,false] { let ev = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: d)!; var c = ch; ev.flags = []; ev.keyboardSetUnicodeString(stringLength: 1, unicodeString: &c); ev.post(tap: .cghidEventTap); usleep(25000) } }
+case "sel": if let f = focused() { print("text “\(s(f, "AXValue"))” selected “\(s(f, "AXSelectedText"))”") } else { print("no focus") }
 case "title": print(windows().map { s($0, "AXTitle") })
 case "get": guard let e = find(args[2], args[3], windows()) else { print("NOT FOUND"); exit(1) }; print(line(e))
 case "focus": print(focused().map(line) ?? "none")
