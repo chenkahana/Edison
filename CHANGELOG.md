@@ -1,6 +1,11 @@
 # Changelog
 
-## 2.7.0 — unreleased
+## 2.7.1 — unreleased
+
+- A capture's thumbnail appears right away, instead of waiting for the PNG to be written and read back.
+- Filtering a long history by kind, such as code, terminal or link, is fast again.
+
+## 2.7.0 — 2026-12-27
 
 - If part of your history can't be read, Edison keeps the rest, tells you, and keeps a backup of the original for 30 days.
 - Edison uses much less memory after reading text in images.
