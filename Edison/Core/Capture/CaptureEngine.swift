@@ -11,7 +11,28 @@ enum CaptureRequest {
     case previousArea
 }
 
+/// A capture that can be shown now, while its PNG is still being encoded.
+struct CapturedImage {
+    let cgImage: CGImage
+    let pointSize: CGSize
+    let pngJob: ScreenshotPNGJob
+
+    /// `source` is what gets encoded, if `cgImage` is a copy of it for showing.
+    init(
+        _ cgImage: CGImage,
+        source: CGImage? = nil,
+        pointSize: CGSize,
+        encode: @escaping ScreenshotPNGJob.Encoder = { try $0.encode() }
+    ) {
+        self.cgImage = cgImage
+        self.pointSize = pointSize
+        pngJob = ScreenshotPNGJob(input: .raster(source ?? cgImage, pointSize: pointSize), encode: encode)
+    }
+}
+
 enum CaptureResult {
+    case captured(CapturedImage, displayID: CGDirectDisplayID?, rect: CGRect?)
+    /// Only a PNG: what `screencapture` gives when ScreenCaptureKit fails.
     case success(data: Data, displayID: CGDirectDisplayID?, rect: CGRect?)
     case cancelled
     case permissionDenied
@@ -110,13 +131,13 @@ final class CaptureEngine {
         // capture after it closes: live content (video, tooltips, hover highlights) can change
         // between "selection finished" and "capture ran," so the two used to disagree.
         if let displayID, let frozenFrame,
-           let data = await croppedPNG(frozenFrame, globalRect: standardized, displayID: displayID) {
-            return .success(data: data, displayID: displayID, rect: standardized)
+           let image = await croppedImage(frozenFrame, globalRect: standardized, displayID: displayID) {
+            return .captured(image, displayID: displayID, rect: standardized)
         }
 
         if let displayID,
-           let data = try? await captureAreaOnDisplay(standardized, displayID: displayID) {
-            return .success(data: data, displayID: displayID, rect: standardized)
+           let image = try? await captureAreaOnDisplay(standardized, displayID: displayID) {
+            return .captured(image, displayID: displayID, rect: standardized)
         }
 
         let topLeftRect = flippedGlobalRect(standardized)
@@ -152,7 +173,7 @@ final class CaptureEngine {
             configuration.showsCursor = false
 
             let image = try await Self.captureImage(filter: filter, configuration: configuration, pointSize: frame.size)
-            return .success(data: image, displayID: displayID(containing: frame.mid), rect: frame)
+            return .captured(image, displayID: displayID(containing: frame.mid), rect: frame)
         } catch {
             Log.capture.error("Window capture failed – \(error.localizedDescription)")
             return .failure("Unable to capture the selected window.")
@@ -179,14 +200,14 @@ final class CaptureEngine {
             configuration.showsCursor = false
 
             let image = try await Self.captureImage(filter: filter, configuration: configuration, pointSize: display.frame.size)
-            return .success(data: image, displayID: displayID, rect: flippedGlobalRect(display.frame))
+            return .captured(image, displayID: displayID, rect: flippedGlobalRect(display.frame))
         } catch {
             Log.capture.error("Display capture failed – \(error.localizedDescription)")
             return .failure("Unable to capture the current display.")
         }
     }
 
-    private func captureAreaOnDisplay(_ rect: CGRect, displayID: CGDirectDisplayID) async throws -> Data {
+    private func captureAreaOnDisplay(_ rect: CGRect, displayID: CGDirectDisplayID) async throws -> CapturedImage {
         let content = try await SCShareableContent.current
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw CocoaError(.fileNoSuchFile)
@@ -230,18 +251,16 @@ final class CaptureEngine {
     }
 
     /// Crops `globalRect` (Cocoa bottom-left points, as produced by the selection) out of a
-    /// display's frozen frame and encodes it as PNG. `nil` on any failure, so the caller can fall
-    /// back to a fresh capture.
-    private func croppedPNG(_ frame: CGImage, globalRect: CGRect, displayID: CGDirectDisplayID) async -> Data? {
+    /// display's frozen frame. `nil` on any failure, so the caller can fall back to a fresh capture.
+    private func croppedImage(_ frame: CGImage, globalRect: CGRect, displayID: CGDirectDisplayID) async -> CapturedImage? {
         guard let displayFrame = Self.displayFrame(of: displayID) else { return nil }
 
         let pixelRect = CaptureGeometry.pixelRect(of: globalRect, inDisplayFrame: displayFrame, imageWidth: frame.width)
         guard let cropped = frame.cropping(to: pixelRect) else { return nil }
         let scale = CGFloat(frame.width) / max(displayFrame.width, 1)
         let pointSize = CGSize(width: CGFloat(cropped.width) / scale, height: CGFloat(cropped.height) / scale)
-        return await Task.detached(priority: .userInitiated) {
-            ImageProcessing.pngData(cropped, pointSize: pointSize)
-        }.value
+        let copy = await Task.detached(priority: .userInitiated) { ImageProcessing.detachedCopy(of: cropped) }.value
+        return CapturedImage(copy, source: cropped, pointSize: pointSize)
     }
 
     private static func displayFrame(of displayID: CGDirectDisplayID) -> CGRect? {
@@ -275,8 +294,8 @@ final class CaptureEngine {
         filter: SCContentFilter,
         configuration: SCStreamConfiguration,
         pointSize: CGSize
-    ) async throws -> Data {
-        try await withCheckedThrowingContinuation { continuation in
+    ) async throws -> CapturedImage {
+        let image: CGImage = try await withCheckedThrowingContinuation { continuation in
             SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) { image, error in
                 if let error {
                     continuation.resume(throwing: error)
@@ -286,13 +305,10 @@ final class CaptureEngine {
                     continuation.resume(throwing: CocoaError(.fileReadUnknown))
                     return
                 }
-                guard let data = ImageProcessing.pngData(image, pointSize: pointSize) else {
-                    continuation.resume(throwing: CocoaError(.fileWriteUnknown))
-                    return
-                }
-                continuation.resume(returning: data)
+                continuation.resume(returning: image)
             }
         }
+        return CapturedImage(image, pointSize: pointSize)
     }
 
 }

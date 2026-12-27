@@ -16,16 +16,15 @@ final class CaptureThumbnail {
     private var carrierRectForSwipe: () -> CGRect? = { nil }
 
     /// The frame `show` would use for this capture on `screen`. The carrier lands on it.
-    static func frame(pngData: Data, on screen: NSScreen?) -> CGRect? {
-        guard let image = NSImage(data: pngData),
-              let screen = screen ?? NSScreen.main else { return nil }
-        return CaptureCarrierGeometry.thumbnailFrame(visibleFrame: screen.visibleFrame, imageSize: image.size)
+    static func frame(imageSize: CGSize, on screen: NSScreen?) -> CGRect? {
+        guard let screen = screen ?? NSScreen.main else { return nil }
+        return CaptureCarrierGeometry.thumbnailFrame(visibleFrame: screen.visibleFrame, imageSize: imageSize)
     }
 
     /// `fadeIn` is the opacity-only path (Reduce Motion, or no carrier). A thumbnail that is shown
     /// without a carrier appears at once. Otherwise see `hold` and `reveal`.
-    func show(pngData: Data, image: NSImage?, fileName: String, on screen: NSScreen?, fadeIn: Bool = false, onOpen: @escaping () -> Void) {
-        hold(pngData: pngData, image: image, fileName: fileName, on: screen, onOpen: onOpen, carrierRectForSwipe: { nil })
+    func show(draft: ScreenshotDraft, image: NSImage?, on screen: NSScreen?, fadeIn: Bool = false, onOpen: @escaping () -> Void) {
+        hold(draft: draft, image: image, on: screen, onOpen: onOpen, carrierRectForSwipe: { nil })
         reveal(atGlobalFrame: nil, fadeIn: fadeIn)
     }
 
@@ -34,15 +33,14 @@ final class CaptureThumbnail {
     /// over from the carrier's current frame. Nothing is drawn, and no dismiss timer runs, until `reveal`.
     /// Other drags do nothing while it is transparent, so nothing invisible is dragged out.
     func hold(
-        pngData: Data,
+        draft: ScreenshotDraft,
         image: NSImage?,
-        fileName: String,
         on screen: NSScreen?,
         onOpen: @escaping () -> Void,
         carrierRectForSwipe: @escaping () -> CGRect?
     ) {
         close()
-        guard let image = image ?? NSImage(data: pngData),
+        guard let image = image ?? NSImage(data: draft.baseImageData),
               let screen = screen ?? NSScreen.main,
               let frame = CaptureCarrierGeometry.thumbnailFrame(visibleFrame: screen.visibleFrame, imageSize: image.size)
         else { return }
@@ -59,8 +57,7 @@ final class CaptureThumbnail {
 
         let view = CaptureThumbnailView(frame: NSRect(origin: .zero, size: frame.size))
         view.image = image
-        view.pngData = pngData
-        view.fileName = fileName
+        view.draft = draft
         view.isHeld = true
         view.onOpen = { [weak self] in
             self?.close()
@@ -149,8 +146,7 @@ final class CaptureThumbnail {
 
 private final class CaptureThumbnailView: NSView, NSDraggingSource {
     var image: NSImage?
-    var pngData = Data()
-    var fileName = "Edison Screenshot"
+    var draft: ScreenshotDraft?
     var onOpen: () -> Void = {}
     var onSwipeAway: () -> Void = {}
     var onHoverChanged: (Bool) -> Void = { _ in }
@@ -241,9 +237,11 @@ private final class CaptureThumbnailView: NSView, NSDraggingSource {
     }
 
     private func beginDragOut(with event: NSEvent) {
+        guard let draft else { return }
+        let pngData = draft.baseImageData
         let item = NSPasteboardItem()
         item.setData(pngData, forType: .png)
-        let name = PNGFileName.make(from: fileName)
+        let name = PNGFileName.make(from: draft.fileNameHint)
         if let url = try? TemporaryFiles.url(in: .dragOut, subfolder: UUID().uuidString, fileName: name),
            (try? pngData.write(to: url, options: .atomic)) != nil {
             item.setString(url.absoluteString, forType: .fileURL)

@@ -47,12 +47,17 @@ final class ScreenshotPNGJob: NSObject, NSPasteboardItemDataProvider, @unchecked
         }
     }
 
+    /// Waits for the encoder if it is still running.
+    func waitForData() throws -> Data {
+        finished.wait()
+        return try encodedResult().get()
+    }
+
     func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
                     provideDataForType type: NSPasteboard.PasteboardType) {
         guard type == .png else { return }
         // No AppKit UI or main-actor callback is needed to complete the worker; waiting here
         // can't deadlock, even when AppKit asks for the bytes on the main thread.
-        finished.wait()
-        if let data = try? encodedResult().get() { item.setData(data, forType: .png) }
+        if let data = try? waitForData() { item.setData(data, forType: .png) }
     }
 }
