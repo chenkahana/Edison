@@ -148,7 +148,7 @@ def prepare():
     if len(os.listdir(pictures)) != 80:
         shutil.rmtree(pictures)
         sys.exit("the sample pictures weren't written")
-    for count in (1000, 10000):
+    for count in (1000, 2500, 10000):
         folder = os.path.join(WORK, "histories", str(count))
         if not os.path.exists(folder):
             sh(sys.executable, os.path.join(HERE, "history.py"), folder, str(count), pictures, check=True)
@@ -220,6 +220,46 @@ def captures():
             note(f"capture files {count}", [f.stat().st_size for f in sizes])
 
 
+def motion():
+    """Captures and Hub openings with macOS's animations on; the runner starts with Reduce Motion set."""
+    plist = os.path.expanduser("~/Library/Preferences/com.apple.universalaccess.plist")
+    sh("defaults", "write", "com.apple.universalaccess", "reduceMotion", "-bool", "false")
+    sh("sudo", "defaults", "write", plist[:-6], "reduceMotion", "-bool", "false")
+    sh("sudo", "chown", os.environ["USER"], plist)
+    sh("killall", "cfprefsd")
+    sh("killall", "universalaccessd")
+    time.sleep(3)
+    note("reduce motion", probe("motion"))
+    install(1000)
+    with Signposts() as posts:
+        launch()
+        for index in range(5):
+            note(f"moving hub {'first' if index == 0 else 'again'} 1000", probe("hub"))
+        for kind in ("full", "area"):
+            for _ in range(6):
+                value = probe("capture", kind)
+                if "t0" in value:
+                    value["capture"] = [p["ms"] for p in posts.intervals(value["t0"] - 5) if p["name"] == "Capture"][-1:]
+                note(f"moving capture {kind} 1000", value)
+                time.sleep(6.5)
+
+
+def types():
+    """The filters that need to know what kind of text an entry is. The last key completes the filter."""
+    for count in (1000, 2500, 10000):
+        install(count)
+        with Signposts() as posts:
+            launch()
+            for _ in range(2):
+                probe("hub", "keep")
+                value = probe("type", "type:code")
+                if "t0" in value:
+                    value["filter"] = [p["ms"] for p in posts.intervals(value["t0"], value["t1"] + 5) if p["name"] == "Search Filter"]
+                note(f"type filter {count}", value)
+                probe("key", 53)
+                time.sleep(1)
+
+
 def after_captures():
     install(0)
     launch(limit=2500)
@@ -268,6 +308,32 @@ def profile():
     time.sleep(1)
     during("copies", 6, lambda: probe("copies", 4))
     during("capture", 4, lambda: probe("capture", "full"))
+    for name in ("launch", "hub", "search", "scroll", "copies", "capture"):
+        digest(name)
+
+
+def digest(name):
+    """Prints Edison's own functions on the main thread, with the share of the time they were running."""
+    try:
+        lines = open(f"{OUT}/sample-{name}.txt", errors="replace").read().split("\n")
+    except OSError as error:
+        return print(f"PROFILE | {name} | {error}")
+    total, shown, inside = 0, 0, False
+    for line in lines:
+        thread = re.match(r"\s+(\d+) Thread_", line)
+        if thread:
+            inside = total == 0
+            total = total or int(thread[1])
+            continue
+        if line.startswith("Total number"):
+            break
+        found = re.match(r"([\s+!:|]*)(\d+) (.*)", line)
+        if inside and found and "(in Edison" in line and int(found[2]) >= max(3, total * 0.02) and shown < 60:
+            print(f"PROFILE | {name} | {int(found[2]) * 100 / total:5.1f}% | {' ' * (len(found[1]) // 4)}{re.sub(r'  .in Edison.*', '', found[3])[:170]}")
+            shown += 1
+    top = next((i for i, line in enumerate(lines) if line.startswith("Sort by top of stack")), None)
+    for line in lines[top + 1:top + 13] if top else []:
+        print(f"PROFILE | {name} | top of stack | {line.strip()[:170]}", flush=True)
 
 
 def main():
@@ -290,7 +356,7 @@ def main():
         probe("key", 53)
         time.sleep(4)
     for scenario in SCENARIOS:
-        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile}[scenario]()
+        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types}[scenario]()
     quit_edison()
 
 

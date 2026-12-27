@@ -274,6 +274,9 @@ case "images": // images FOLDER COUNT: screenshot-like PNGs and their 200-pixel 
     }
     out(["images": args[2]])
 
+case "motion": // whether macOS asks apps to reduce motion
+    out(["reduceMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion])
+
 case "allow": // clicks Allow in macOS's screen-recording reminder, if it is up
     var clicked = 0
     for _ in 0..<4 {

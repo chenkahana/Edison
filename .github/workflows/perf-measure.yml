@@ -15,7 +15,7 @@ jobs:
       fail-fast: true
       max-parallel: 1
       matrix:
-        part: [hub capture, memory profile]
+        part: [memory profile]
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 35
@@ -67,12 +67,11 @@ jobs:
         run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3 hub capture
       - name: Memory after 100 captures
         if: contains(matrix.part, 'memory')
-        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3 memory
+        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3 types motion memory
       - name: Profile
         if: contains(matrix.part, 'profile')
         run: |
           python3 -u scripts/perf/run.py "$RUNNER_TEMP/dd/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/perf" main-symbols profile
-          ls -la "$HOME/perf/out/main-symbols"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
