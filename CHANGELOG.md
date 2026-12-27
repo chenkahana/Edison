@@ -2,7 +2,7 @@
 
 ## 2.7.2 — unreleased
 
-- Edison's version now matches the release it ships in.
+- Keeps the app's version in step with the latest release.
 
 ## 2.7.1 — 2026-12-27
 
