@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.2 — unreleased
+
+- Keeps the app's version in step with the latest release.
+
 ## 2.7.1 — 2026-12-27
 
 - A capture's thumbnail appears right away, instead of waiting for the PNG to be written and read back.
