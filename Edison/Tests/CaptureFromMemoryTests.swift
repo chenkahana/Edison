@@ -131,7 +131,8 @@ struct CaptureFromMemoryTests {
 
         #expect(recorder.items.count == 1)
         #expect(recorder.errors.isEmpty)
-        let copied = try #require(NSImage(data: try #require(recorder.copied.first)))
+        let png = try #require(recorder.copied.first)
+        let copied = try #require(NSImage(data: png))
         // PNG stores the size as a whole number of pixels per metre.
         #expect(copied.size.width.rounded() == 30)
         #expect(copied.size.height.rounded() == 20)
