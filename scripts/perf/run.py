@@ -272,6 +272,50 @@ def types():
                 time.sleep(1)
 
 
+def use(version):
+    global APP
+    quit_edison()
+    APP = os.path.join(WORK, "apps", version, NAME + ".app")
+
+
+def receipt():
+    """Published builds by turns on one Mac: captures on 2.7.0 and 2.7.1, then copying an edited capture on 2.6.0 and 2.7.1."""
+    animations_on()
+
+    def turns(old, new, measure):
+        for order in ((old, new), (new, old), (old, new)):
+            for version in order:
+                use(version)
+                install(1000)
+                launch()
+                probe("receipt", "full", DATA, optional=True)  # the first one after a launch is slower, so it isn't counted
+                probe("allow")
+                time.sleep(8)
+                measure(version)
+
+    def captures(version):
+        for _ in range(2):
+            for kind in ("full", "area"):
+                note(f"{version} capture {kind}", probe("receipt", kind, DATA))
+                time.sleep(7)
+
+    def edits(version):
+        for _ in range(2):
+            probe("capture", "full")
+            time.sleep(7)
+            note(f"{version} edited copy", probe("editcopy"))
+            time.sleep(3)
+
+    turns("2.7.0", "2.7.1", captures)
+    turns("2.6.0", "2.7.1", edits)
+    print("RECEIPT | medians (lowest-highest), ms")
+    for name, values in sorted(results.items()):
+        for key in ("shown", "landed", "png", "saved", "stall", "stallAfterShown", "copied"):
+            found = [v[key] for v in values if isinstance(v, dict) and key in v]
+            if found and (" capture " in name or "edited" in name):
+                print(f"RECEIPT | {name} | {key} | {statistics.median(found):.0f} ({min(found):.0f}-{max(found):.0f}) | n={len(found)}", flush=True)
+
+
 def versus():
     """One short turn of everything the fixes touch, and Hub openings, which they don't: those show how even the turns are.
     Run it for the old and the new build by turns on one Mac."""
@@ -458,7 +502,7 @@ def main():
         probe("key", 53)
         time.sleep(4)
     for scenario in SCENARIOS:
-        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "script": script}[scenario]()
+        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "receipt": receipt, "script": script}[scenario]()
     quit_edison()
 
 

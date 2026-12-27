@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        part: [mac script]
+        part: [receipt, mac script]
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 35
@@ -29,6 +29,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Set up this runner
+        env:
+          DISPLAY_PIXELS: ${{ matrix.part == 'receipt' && '5120 2880' || '2880 1800' }}
         run: bash scripts/perf/setup.sh "$HOME/perf"
       - name: Get the published app
         run: |
@@ -73,6 +75,19 @@ jobs:
       - name: Memory after 100 captures
         if: matrix.part == 'memory'
         run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.7.1 memory
+      - name: Captures on published builds, by turns
+        if: matrix.part == 'receipt'
+        run: |
+          for v in 2.6.0 2.7.0 2.7.1; do
+            mkdir -p "$HOME/perf/apps/$v" "$HOME/perf/mnt-$v"
+            gh release download v$v -p Edison.dmg -D "$HOME/perf/apps/$v"
+            hdiutil attach -nobrowse -readonly -mountpoint "$HOME/perf/mnt-$v" "$HOME/perf/apps/$v/Edison.dmg" > /dev/null
+            ditto "$HOME/perf/mnt-$v/Edison - Clipboard Manager.app" "$HOME/perf/apps/$v/Edison - Clipboard Manager.app"
+            hdiutil detach "$HOME/perf/mnt-$v" > /dev/null
+            echo "$v is $(defaults read "$HOME/perf/apps/$v/Edison - Clipboard Manager.app/Contents/Info.plist" CFBundleShortVersionString)"
+          done
+          rm -rf "/Applications/Edison - Clipboard Manager.app"
+          python3 -u scripts/perf/run.py "$HOME/perf/apps/2.7.1/Edison - Clipboard Manager.app" "$HOME/perf" receipt receipt
       - name: Try the script for a real Mac
         if: matrix.part == 'mac script'
         run: |

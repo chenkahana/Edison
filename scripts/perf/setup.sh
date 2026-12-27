@@ -13,7 +13,8 @@ for service in ScreenCapture Accessibility PostEvent; do
     allow $service "$work/probe" 1
 done
 sudo pkill -x tccd || true
-nohup /bin/bash -c "sleep 20000 | exec ./vdisp 2880 1800 1 0 0 below" > vdisp.log 2>&1 &
+nohup /bin/bash -c "sleep 20000 | exec ./vdisp ${DISPLAY_PIXELS:-2880 1800} 1 0 0 below" > vdisp.log 2>&1 &
 sleep 12
 cat vdisp.log
-grep -q "px 2880 main 1" vdisp.log || { echo "The main display isn't 2880 pixels wide"; exit 1; }
+wide=${DISPLAY_PIXELS:-2880 1800}; wide=${wide% *}
+grep -q "px $wide main 1" vdisp.log || { echo "The main display isn't $wide pixels wide"; exit 1; }

@@ -63,7 +63,7 @@ final class MainThreadWatch: @unchecked Sendable {
     private let element: AXUIElement
     private var stopped = false
     private let done = DispatchSemaphore(value: 0)
-    private var samples: [(start: Double, ms: Double, ok: Bool)] = []
+    fileprivate var samples: [(start: Double, ms: Double, ok: Bool)] = []
     init(_ pid: pid_t) {
         element = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(element, 60)
@@ -89,6 +89,56 @@ final class MainThreadWatch: @unchecked Sendable {
                 "over100": answers.filter { $0 > 100 }.count,
                 "stalls": samples.filter { $0.ok && $0.ms > 25 }.map { [$0.start, $0.ms] },
                 "firstAnswer": samples.first(where: \.ok)?.start ?? 0]
+    }
+}
+extension MainThreadWatch {
+    /// The longest time the main thread took to answer, counting only what falls between two moments.
+    func longest(from: Double, to: Double) -> Double {
+        let lengths = samples.filter(\.ok).map { min($0.start + $0.ms / 1000, to) - max($0.start, from) }
+        return (max(lengths.max() ?? 0, 0) * 10_000).rounded() / 10
+    }
+}
+/// Notices when a new capture's PNG is on disk, and when history.json on disk has one more image than before.
+final class SaveWatch: @unchecked Sendable {
+    private let folder: String, history: String
+    private let known: Set<String>, before: Int
+    private var stopped = false
+    private(set) var png = 0.0, saved = 0.0
+    init(_ data: String) {
+        let images = data + "/images", file = data + "/history.json"
+        folder = images
+        history = file
+        known = Set(SaveWatch.pictures(images))
+        before = SaveWatch.images(file)
+        Thread.detachNewThread { [self] in
+            var last = Self.stamp(history)
+            while !stopped {
+                if png == 0, Self.pictures(folder).contains(where: { !known.contains($0) }) { png = now() }
+                let stamp = Self.stamp(history)
+                if saved == 0, stamp != last {
+                    let at = now()
+                    last = stamp
+                    if Self.images(history) > before { saved = at }
+                }
+                usleep(2_000)
+            }
+        }
+    }
+    func stop() { stopped = true }
+    private static func pictures(_ folder: String) -> [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".png") && !$0.hasSuffix("-thumb.png") }
+    }
+    /// Every save replaces the file, so its number changes.
+    private static func stamp(_ path: String) -> UInt64 {
+        var info = stat()
+        return stat(path, &info) == 0 ? UInt64(info.st_ino) : 0
+    }
+    private static func images(_ path: String) -> Int {
+        guard let data = FileManager.default.contents(atPath: path) else { return 0 }
+        let key = Data("\"imagePath\"".utf8)
+        var count = 0, from = data.startIndex
+        while let found = data.range(of: key, in: from..<data.endIndex) { count += 1; from = found.upperBound }
+        return count
     }
 }
 func cpuSeconds(_ pid: pid_t) -> Double {
@@ -276,6 +326,89 @@ case "images": // images FOLDER COUNT: screenshot-like PNGs and their 200-pixel 
 
 case "motion": // whether macOS asks apps to reduce motion
     out(["reduceMotion": NSWorkspace.shared.accessibilityDisplayShouldReduceMotion])
+
+case "receipt": // receipt full|area DATA_FOLDER: a capture until it is shown, landed, written as a PNG and saved in history
+    let pid = requirePID()
+    let saves = SaveWatch(args[2])
+    let watch = MainThreadWatch(pid)
+    usleep(100_000)
+    var start = 0.0
+    if args[1] == "full" {
+        start = press(5, hyper)
+    } else {
+        press(1, hyper)
+        sleep(2)
+        let from = CGPoint(x: 300, y: 200), to = CGPoint(x: 700, y: 450)
+        mouse(.mouseMoved, from); usleep(200_000)
+        mouse(.leftMouseDown, from)
+        for step in 1...10 {
+            let t = Double(step) / 10
+            mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+            usleep(20_000)
+        }
+        usleep(200_000)
+        start = now()
+        mouse(.leftMouseUp, to)
+    }
+    var shown = 0.0, landed = 0.0
+    while now() - start < 15, landed == 0 || saves.saved == 0 || saves.png == 0 {
+        if landed == 0 {
+            for window in windows(pid) where window.layer == 3 {
+                if window.frame.width < 500 { if window.alpha >= 1 { landed = now() } }
+                else if window.frame.width > 1000, shown == 0 { shown = now() }
+            }
+        }
+        usleep(2_000)
+    }
+    let done = now()
+    sleep(1)
+    saves.stop()
+    _ = watch.stop()
+    guard landed > 0, shown > 0 else { press(53); fail("no thumbnail; windows \(windows(pid))") }
+    guard saves.saved > 0, saves.png > 0 else { fail("the capture wasn't saved: png \(saves.png) history \(saves.saved)") }
+    out(["t0": start, "shown": ms(start, shown), "landed": ms(start, landed), "png": ms(start, saves.png), "saved": ms(start, saves.saved),
+         "stall": watch.longest(from: start, to: done + 1), "stallAfterShown": watch.longest(from: shown, to: done + 1)])
+
+case "editcopy": // editcopy: opens the last capture in the editor, draws an arrow and copies it
+    let pid = requirePID()
+    let board = NSPasteboard.general
+    let original = board.data(forType: .png) ?? Data()
+    press(14, hyper)
+    func editor() -> Window? { windows(pid).first { $0.layer == 0 && $0.frame.width >= 900 && $0.frame.height >= 600 && $0.alpha >= 1 } }
+    let asked = now()
+    while editor() == nil, now() - asked < 10 { usleep(20_000) }
+    guard editor() != nil else { fail("the editor didn't open; windows \(windows(pid))") }
+    sleep(3)
+    guard let frame = editor()?.frame else { fail("the editor closed") }
+    let from = CGPoint(x: frame.midX - 150, y: frame.midY - 40), to = CGPoint(x: frame.midX + 150, y: frame.midY + 60)
+    mouse(.mouseMoved, from); usleep(200_000)
+    mouse(.leftMouseDown, from)
+    for step in 1...10 {
+        let t = Double(step) / 10
+        mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t))
+        usleep(20_000)
+    }
+    mouse(.leftMouseUp, to)
+    sleep(2)
+    let count = board.changeCount
+    let watch = MainThreadWatch(pid)
+    usleep(100_000)
+    let start = press(8, .maskCommand)
+    var copied = 0.0
+    while now() - start < 15, copied == 0 {
+        if board.changeCount != count { copied = now() }
+        usleep(1_000)
+    }
+    sleep(3)
+    _ = watch.stop()
+    guard copied > 0 else { fail("nothing was copied") }
+    let end = now()
+    // Read only now: asking for the picture makes Edison wait for it.
+    let edited = board.data(forType: .png) ?? Data()
+    guard !edited.isEmpty, edited != original else { fail("the copy has no edit: \(edited.count) bytes, before \(original.count)") }
+    let size = NSBitmapImageRep(data: edited).map { "\($0.pixelsWide)x\($0.pixelsHigh)" } ?? "?"
+    if editor() != nil { press(53); sleep(1) }
+    out(["t0": start, "copied": ms(start, copied), "stall": watch.longest(from: start, to: end), "size": size, "editorStillOpen": editor() != nil])
 
 case "allow": // clicks Allow in macOS's screen-recording reminder, if it is up
     var clicked = 0
