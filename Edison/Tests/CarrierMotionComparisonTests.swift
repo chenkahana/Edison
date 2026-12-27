@@ -346,9 +346,9 @@ struct CarrierFlowSmokeTests {
             settings.capture.defaultResult = .openEditorOnly
             return settings
         }
-        coordinator.thumbnailHold = { _, _, _ in recorder.holds += 1 }
+        coordinator.thumbnailHold = { _, _ in recorder.holds += 1 }
         coordinator.thumbnailReveal = { recorder.reveals.append($0) }
-        coordinator.showThumbnail = { _, _, _, fade in recorder.fades.append(fade) }
+        coordinator.showThumbnail = { _, _, fade in recorder.fades.append(fade) }
         coordinator.reduceMotion = { reduceMotion }
         return coordinator
     }

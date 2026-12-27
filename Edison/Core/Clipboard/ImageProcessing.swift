@@ -50,6 +50,26 @@ enum ImageProcessing {
         )
     }
 
+    /// The same pixels in memory of their own. A cropped image keeps the whole image it came from alive, which for a
+    /// small area of a 5K display is about 60 MB. Returns the image itself if a copy could change its colours.
+    nonisolated static func detachedCopy(of image: CGImage) -> CGImage {
+        guard image.bitsPerComponent == 8,
+              let colorSpace = image.colorSpace, colorSpace.model == .rgb,
+              let context = CGContext(
+                data: nil,
+                width: image.width,
+                height: image.height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+              ) else { return image }
+        context.setBlendMode(.copy)
+        context.interpolationQuality = .none
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage() ?? image
+    }
+
     /// PNG data that pastes at `pointSize`; without one, a point is a pixel.
     nonisolated static func pngData(_ image: CGImage, pointSize: CGSize? = nil) -> Data? {
         let rep = NSBitmapImageRep(cgImage: image)

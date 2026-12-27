@@ -101,10 +101,24 @@ enum AnnotationSizePreset: Int, CaseIterable, Identifiable {
 
 struct ScreenshotDraft: Identifiable {
     let id: UUID
-    let baseImageData: Data
+    private let png: PNG
     let fileNameHint: String
     let captureDisplayID: CGDirectDisplayID?
     let captureRect: CGRect?
+
+    private enum PNG {
+        case data(Data)
+        case job(ScreenshotPNGJob)
+    }
+
+    /// The capture as a PNG. Right after a capture this waits for the encoder, so don't read it before the thumbnail
+    /// is on screen. Empty if the capture couldn't be encoded.
+    var baseImageData: Data {
+        switch png {
+        case let .data(data): return data
+        case let .job(job): return (try? job.waitForData()) ?? Data()
+        }
+    }
 
     init(
         id: UUID = UUID(),
@@ -114,7 +128,16 @@ struct ScreenshotDraft: Identifiable {
         captureRect: CGRect? = nil
     ) {
         self.id = id
-        self.baseImageData = baseImageData
+        self.png = .data(baseImageData)
+        self.fileNameHint = fileNameHint
+        self.captureDisplayID = captureDisplayID
+        self.captureRect = captureRect
+    }
+
+    /// A capture whose PNG is still being encoded.
+    init(pngJob: ScreenshotPNGJob, fileNameHint: String, captureDisplayID: CGDirectDisplayID?, captureRect: CGRect?) {
+        self.id = UUID()
+        self.png = .job(pngJob)
         self.fileNameHint = fileNameHint
         self.captureDisplayID = captureDisplayID
         self.captureRect = captureRect
@@ -825,6 +848,12 @@ final class ScreenshotSession: ObservableObject, Identifiable {
     func recordCommit(itemID: UUID?, snapshot: ScreenshotDocumentSnapshot? = nil) {
         committedItemID = itemID
         committedSnapshot = snapshot ?? currentSnapshot
+    }
+
+    /// The history item this session was going to be couldn't be saved, so it counts as unsaved again.
+    func forgetCommit() {
+        committedItemID = nil
+        committedSnapshot = nil
     }
 
     func duplicateForEditing() -> ScreenshotSession {
