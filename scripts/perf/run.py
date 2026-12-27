@@ -98,12 +98,12 @@ class Signposts:
         return found
 
 
-def install(count):
+def install(count, folder="histories"):
     quit_edison()
     shutil.rmtree(DATA, ignore_errors=True)
     os.makedirs(DATA)
     if count:
-        source = os.path.join(WORK, "histories", str(count))
+        source = os.path.join(WORK, folder, str(count))
         sh("cp", "-Rc", source + "/.", DATA, check=True)
         note("history size", {"entries": count, "json MB": round(os.path.getsize(DATA + "/history.json") / 1e6, 2)})
 
@@ -152,6 +152,12 @@ def prepare():
         folder = os.path.join(WORK, "histories", str(count))
         if not os.path.exists(folder):
             sh(sys.executable, os.path.join(HERE, "history.py"), folder, str(count), pictures, check=True)
+
+
+    # Takes a second, so it isn't part of the cache.
+    folder = os.path.join(WORK, "histories-text", "2500")
+    if not os.path.exists(folder):
+        sh(sys.executable, os.path.join(HERE, "history.py"), folder, "2500", pictures, "text", check=True)
 
 
 def launches():
@@ -230,18 +236,19 @@ def motion():
     sh("killall", "universalaccessd")
     time.sleep(3)
     note("reduce motion", probe("motion"))
-    install(1000)
-    with Signposts() as posts:
-        launch()
-        for index in range(5):
-            note(f"moving hub {'first' if index == 0 else 'again'} 1000", probe("hub"))
-        for kind in ("full", "area"):
-            for _ in range(6):
-                value = probe("capture", kind)
-                if "t0" in value:
-                    value["capture"] = [p["ms"] for p in posts.intervals(value["t0"] - 5) if p["name"] == "Capture"][-1:]
-                note(f"moving capture {kind} 1000", value)
-                time.sleep(6.5)
+    for count in (1000, 10000):
+        install(count)
+        with Signposts() as posts:
+            launch()
+            for index in range(6):
+                note(f"moving hub {'first' if index == 0 else 'again'} {count}", probe("hub"))
+            for kind in ("full", "area"):
+                for _ in range(8):
+                    value = probe("capture", kind)
+                    if "t0" in value:
+                        value["capture"] = [p["ms"] for p in posts.intervals(value["t0"] - 5) if p["name"] == "Capture"][-1:]
+                    note(f"moving capture {kind} {count}", value)
+                    time.sleep(6.5)
 
 
 def types():
@@ -258,6 +265,33 @@ def types():
                 note(f"type filter {count}", value)
                 probe("key", 53)
                 time.sleep(1)
+
+
+def classify():
+    """Is `type:code` slow because the main thread classifies text again? Times it, then samples the same typing."""
+    for name, count, folder in (("2500 all text", 2500, "histories-text"), ("2500 mixed", 2500, "histories"), ("10000 mixed", 10000, "histories")):
+        install(count, folder)
+        with Signposts() as posts:
+            launch()
+            time.sleep(12)  # Edison classifies everything once in the background; let it finish
+            for turn in range(4):
+                sampled = turn == 3
+                probe("hub", "keep")
+                if sampled:
+                    path = f"{OUT}/sample-classify {name}.txt"
+                    watcher = subprocess.Popen(["sudo", "sample", NAME, "15" if count > 5000 else "5", "1", "-mayDie", "-file", path],
+                                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    time.sleep(1)
+                value = probe("type", "type:code")
+                if "t0" in value:
+                    value["filter"] = [p["ms"] for p in posts.intervals(value["t0"], value["t1"] + 5) if p["name"] == "Search Filter"]
+                note(f"classify {name}{' while sampled' if sampled else ''}", value)
+                if sampled:
+                    watcher.wait()
+                probe("key", 53)
+                probe("key", 53)
+                time.sleep(1)
+        digest(f"classify {name}")
 
 
 def after_captures():
@@ -356,7 +390,7 @@ def main():
         probe("key", 53)
         time.sleep(4)
     for scenario in SCENARIOS:
-        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types}[scenario]()
+        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify}[scenario]()
     quit_edison()
 
 

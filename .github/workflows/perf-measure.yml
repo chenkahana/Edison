@@ -12,10 +12,10 @@ jobs:
   measure:
     # One Mac at a time, for at most 35 minutes. Edit the list to choose what the next push measures.
     strategy:
-      fail-fast: true
+      fail-fast: false
       max-parallel: 1
       matrix:
-        part: [memory profile]
+        part: [classify profile, motion, memory]
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 35
@@ -30,7 +30,7 @@ jobs:
         run: bash scripts/perf/setup.sh "$HOME/perf"
       - name: Get the published app
         run: |
-          gh release download v2.6.3 -p Edison.dmg -D "$HOME/perf"
+          gh release download v2.7.0 -p Edison.dmg -D "$HOME/perf"
           shasum -a 256 "$HOME/perf/Edison.dmg"
           hdiutil attach -nobrowse -readonly -mountpoint "$HOME/perf/dmg" "$HOME/perf/Edison.dmg" > /dev/null
           ditto "$HOME/perf/dmg/Edison - Clipboard Manager.app" "/Applications/Edison - Clipboard Manager.app"
@@ -64,14 +64,17 @@ jobs:
           grep -q "^STAGE" /tmp/stages.log
       - name: Hub and capture
         if: matrix.part == 'hub capture'
-        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3 hub capture
+        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.7.0 hub capture
+      - name: Hub and capture with animations
+        if: matrix.part == 'motion'
+        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.7.0 motion
       - name: Memory after 100 captures
-        if: contains(matrix.part, 'memory')
-        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3 types motion memory
+        if: matrix.part == 'memory'
+        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.7.0 memory
       - name: Profile
         if: contains(matrix.part, 'profile')
         run: |
-          python3 -u scripts/perf/run.py "$RUNNER_TEMP/dd/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/perf" main-symbols profile
+          python3 -u scripts/perf/run.py "$RUNNER_TEMP/dd/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/perf" main-symbols classify profile
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

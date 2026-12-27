@@ -1,9 +1,10 @@
 """Writes a synthetic Edison history: history.json, images and search vectors.
 
-    history.py DATA_FOLDER COUNT IMAGES_FOLDER
+    history.py DATA_FOLDER COUNT IMAGES_FOLDER [text]
 
 The same COUNT always gives the same history. The mix is 55% text, 15% links, 10% code, 5% files and 15% screenshots
-that Vision has already read. Everything is marked analysed, so no background work runs while Edison is timed.
+that Vision has already read. With "text", the files and
+screenshots become text too, as for someone who only copies text. Everything is marked analysed, so no background work runs while Edison is timed.
 """
 import array, json, math, os, random, sys, time, uuid
 
@@ -15,7 +16,7 @@ function return string number array index object class import error message stat
 hello world music travel ticket flight hotel booking restaurant garden kitchen window water paper green light street""".split()
 
 
-def main(folder, count, images):
+def main(folder, count, images, only_text=False):
     rng = random.Random(count)
     vectors, pictures = os.path.join(folder, "intelligence"), os.path.join(folder, "images")
     for path in (vectors, pictures):
@@ -32,7 +33,7 @@ def main(folder, count, images):
                 "sourceApplication": {"bundleIdentifier": app[0], "localizedName": app[1]}}
         done = {"textModelPass": 1, "searchVectorPass": 1}
         roll = rng.random()
-        if roll < 0.55:
+        if roll < 0.55 or (only_text and roll >= 0.80):
             length = min(3000, max(2, int(rng.lognormvariate(math.log(25), 1.1))))
             item["payload"] = {"text": {"_0": f"{index} " + words(length)}}
             done["topics"] = rng.sample(WORDS, 2)
@@ -62,4 +63,4 @@ def main(folder, count, images):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], int(sys.argv[2]), sys.argv[3])
+    main(sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4:] == ["text"])
