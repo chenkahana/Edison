@@ -58,6 +58,10 @@ Memory with full-screen captures, one idle minute after every image was read:
 The change is [#204](https://github.com/chenkahana/Edison/pull/204), which reads images in a separate process. That process
 isn't counted here; it quits when it is done.
 
+2.7.1 with 1,000 captures in 19 minutes: 13 MB at the start, 30 MB after the last capture, and 37 MB nine minutes later, which
+was also about the highest point. Reading the images hadn't caught up by then: 758 of 1,000 were done, so memory after
+all of them are read is not measured. That is about 1.6 s per image on these Macs.
+
 Separate steps, timed on their own:
 
 | | 1,000 entries | 10,000 entries |
