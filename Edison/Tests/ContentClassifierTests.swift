@@ -37,6 +37,16 @@ struct ContentClassifierTests {
         #expect(kind == .link)
     }
 
+    // MARK: Cache
+
+    @Test("Every kind in a history longer than the largest limit stays cached")
+    func cachesWholeHistory() {
+        let items = (0..<6_000).map { ClipboardItem(payload: .text("note \($0)")) }
+        for item in items { _ = item.contentKind }
+        let missing = items.filter { ClipboardContentKindCache.shared.object(forKey: $0.id as NSUUID) == nil }
+        #expect(missing.isEmpty, "\(missing.count) of \(items.count) would be classified again")
+    }
+
     // MARK: Colours
 
     @Test("Hex colours parse in every length")
