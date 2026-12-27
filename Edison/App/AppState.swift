@@ -787,7 +787,7 @@ final class AppState: ObservableObject {
         relatedItemsTask?.cancel()
         let words = HistorySearchQuery(query).terms.joined(separator: " ")
         guard settings.intelligence.isEnabled, words.count >= 3 else {
-            relatedItems = RelatedItems(query: query)
+            setRelatedItems(RelatedItems(query: query))
             return
         }
         let candidates = historyItems.map(\.id)
@@ -796,8 +796,14 @@ final class AppState: ObservableObject {
                 SemanticSearchIndex.shared.matches(for: words, among: candidates)
             }.value
             guard !Task.isCancelled, let self, self.activeQuery == query else { return }
-            self.relatedItems = RelatedItems(query: query, itemIDs: itemIDs)
+            self.setRelatedItems(RelatedItems(query: query, itemIDs: itemIDs))
         }
+    }
+
+    /// Every assignment searches the history again, so going from no related items to none is skipped.
+    private func setRelatedItems(_ new: RelatedItems) {
+        guard !new.itemIDs.isEmpty || !relatedItems.itemIDs.isEmpty else { return }
+        relatedItems = new
     }
 
     func openItem(itemID: UUID) {
