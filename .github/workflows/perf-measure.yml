@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        part: [fixes classify hub, fixes motion]
+        part: [versus]
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 35
@@ -27,6 +27,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Set up this runner
         run: bash scripts/perf/setup.sh "$HOME/perf"
       - name: Get the published app
@@ -76,6 +77,21 @@ jobs:
         if: contains(matrix.part, 'profile')
         run: |
           python3 -u scripts/perf/run.py "$RUNNER_TEMP/dd/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/perf" main-symbols classify profile
+      - name: 2.7.0 and the fixes, by turns
+        if: matrix.part == 'versus'
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          git worktree add -q --detach "$RUNNER_TEMP/before" 454d25e
+          for build in before fixes; do
+            [ $build = before ] && cd "$RUNNER_TEMP/before" || cd "$GITHUB_WORKSPACE"
+            xcodebuild build -project Edison.xcodeproj -scheme Edison -destination platform=macOS -configuration Release \
+              -derivedDataPath "$RUNNER_TEMP/dd-$build" -quiet CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+          done
+          cd "$GITHUB_WORKSPACE"
+          for turn in before-1 fixes-1 before-2 fixes-2; do
+            date -u +%T
+            python3 -u scripts/perf/run.py "$RUNNER_TEMP/dd-${turn%-*}/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/perf" $turn versus
+          done
       - name: The fixes together
         if: contains(matrix.part, 'fixes')
         env:

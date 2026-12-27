@@ -226,8 +226,8 @@ def captures():
             note(f"capture files {count}", [f.stat().st_size for f in sizes])
 
 
-def motion():
-    """Captures and Hub openings with macOS's animations on; the runner starts with Reduce Motion set."""
+def animations_on():
+    """The runner starts with Reduce Motion set."""
     plist = os.path.expanduser("~/Library/Preferences/com.apple.universalaccess.plist")
     sh("defaults", "write", "com.apple.universalaccess", "reduceMotion", "-bool", "false")
     sh("sudo", "defaults", "write", plist[:-6], "reduceMotion", "-bool", "false")
@@ -236,6 +236,11 @@ def motion():
     sh("killall", "universalaccessd")
     time.sleep(3)
     note("reduce motion", probe("motion"))
+
+
+def motion():
+    """Captures and Hub openings with macOS's animations on."""
+    animations_on()
     for count in (1000, 10000):
         install(count)
         with Signposts() as posts:
@@ -267,9 +272,43 @@ def types():
                 time.sleep(1)
 
 
-def classify():
+def versus():
+    """One short turn of everything the fixes touch, and Hub openings, which they don't: those show how even the turns are.
+    Run it for the old and the new build by turns on one Mac."""
+    animations_on()
+    install(1000)
+    with Signposts() as posts:
+        launch()
+        for index in range(5):
+            note(f"hub {'first' if index == 0 else 'again'}", probe("hub"))
+        for kind in ("full", "area"):
+            for _ in range(5):
+                value = probe("capture", kind)
+                if "t0" in value:
+                    value["capture"] = [p["ms"] for p in posts.intervals(value["t0"] - 5) if p["name"] == "Capture"][-1:]
+                note(f"capture {kind}", value)
+                time.sleep(6.5)
+    for count in (2500, 10000):
+        install(count)
+        with Signposts() as posts:
+            launch()
+            time.sleep(12)
+            for text in ("zephyrquartz", "invoice total"):
+                for _ in range(2):
+                    probe("hub", "keep")
+                    value = probe("type", text)
+                    if "t0" in value:
+                        value["filter"] = [p["ms"] for p in posts.intervals(value["t0"], value["t1"]) if p["name"] == "Search Filter"]
+                    note(f"search {count} {text}", value)
+                    time.sleep(2)
+                    probe("key", 53)
+                    time.sleep(1)
+    classify([("2500 all text", 2500, "histories-text")])
+
+
+def classify(cases=(("2500 all text", 2500, "histories-text"), ("2500 mixed", 2500, "histories"), ("10000 mixed", 10000, "histories"))):
     """Is `type:code` slow because the main thread classifies text again? Times it, then samples the same typing."""
-    for name, count, folder in (("2500 all text", 2500, "histories-text"), ("2500 mixed", 2500, "histories"), ("10000 mixed", 10000, "histories")):
+    for name, count, folder in cases:
         install(count, folder)
         with Signposts() as posts:
             launch()
@@ -393,7 +432,7 @@ def main():
         probe("key", 53)
         time.sleep(4)
     for scenario in SCENARIOS:
-        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify}[scenario]()
+        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus}[scenario]()
     quit_edison()
 
 
