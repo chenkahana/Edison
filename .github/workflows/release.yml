@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - Edison/**
+      - VisionService/**
       - Config/**
       - Assets.xcassets/**
       - Edison.xcodeproj/**

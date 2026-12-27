@@ -294,6 +294,10 @@ struct HubView: View {
                 onCancel: cancelOrClose
             )
 
+            if let problem = appState.historyLoadProblem {
+                HubHistoryProblemBanner(problem: problem, onDismiss: { appState.historyLoadProblem = nil })
+            }
+
             if !appState.isAccessibilityTrusted && !accessibilityBannerDismissed {
                 HubAccessibilityBanner(
                     onOpenSettings: { appState.requestAccessibilityAccess() },

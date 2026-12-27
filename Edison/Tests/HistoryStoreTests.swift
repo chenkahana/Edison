@@ -74,7 +74,7 @@ struct HistoryStoreTests {
         #expect(collections.isEmpty)
     }
 
-    @Test("An unreadable file is set aside as history.corrupt.json and the app starts empty")
+    @Test("An unreadable file is set aside as a dated backup and the app starts empty")
     func corruptFileIsQuarantined() throws {
         let directory = try makeDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -83,12 +83,85 @@ struct HistoryStoreTests {
         let garbage = Data("this is not json".utf8)
         try garbage.write(to: original)
 
-        let (items, collections) = HistoryStore(storageDirectory: directory).load()
+        let store = HistoryStore(storageDirectory: directory)
+        let (items, collections) = store.load()
         #expect(items.isEmpty)
         #expect(collections.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: original.path))
-        let kept = try Data(contentsOf: directory.appendingPathComponent("history.corrupt.json"))
-        #expect(kept == garbage)
+        let problem = try #require(store.loadProblem)
+        #expect(!problem.keptSome)
+        #expect(try Data(contentsOf: #require(problem.backupURL)) == garbage)
+    }
+
+    @Test("One unknown entry is dropped, the rest load, and the original is backed up once")
+    func unknownEntryKeepsTheRest() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let items = ["first", "unknown", "last"].map { makeTextItem($0) }
+        let collection = ItemCollection(name: "Work", accentHex: "#FF9400", itemIDs: [items[0].id])
+        let first = HistoryStore(storageDirectory: directory)
+        first.save(items: items, collections: [collection])
+        first.flush()
+
+        let url = directory.appendingPathComponent("history.json")
+        var root = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var entries = try #require(root["items"] as? [[String: Any]])
+        entries[1]["payload"] = ["futureKind": [String: String]()]
+        root["items"] = entries
+        let damaged = try JSONSerialization.data(withJSONObject: root)
+        try damaged.write(to: url)
+
+        let store = HistoryStore(storageDirectory: directory)
+        let loaded = store.load()
+        #expect(loaded.0.map(\.id) == [items[0].id, items[2].id])
+        #expect(loaded.1 == [collection])
+        let problem = try #require(store.loadProblem)
+        #expect(problem.keptSome)
+        #expect(try Data(contentsOf: #require(problem.backupURL)) == damaged)
+
+        let next = HistoryStore(storageDirectory: directory)
+        #expect(next.load().0.count == 2)
+        #expect(next.loadProblem == nil)
+        #expect(next.hasQuarantinedHistory)
+    }
+
+    @Test("A history that can't be backed up is never overwritten")
+    func noBackupMeansNoSaving() throws {
+        let directory = try makeDirectory()
+        let url = directory.appendingPathComponent("history.json")
+        let garbage = Data("this is not json".utf8)
+        try garbage.write(to: url)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = HistoryStore(storageDirectory: directory)
+        _ = store.load()
+        #expect(store.loadProblem == HistoryLoadProblem(keptSome: false, backupURL: nil))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path)
+        store.save(items: [makeTextItem("new")], collections: [])
+        store.flush()
+        #expect(try Data(contentsOf: url) == garbage)
+    }
+
+    @Test("Backups go after 30 days, or when the history is cleared")
+    func backupsAreTemporary() throws {
+        let directory = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let old = directory.appendingPathComponent("history.corrupt-2026-01-01-ABCDEF12.json")
+        let recent = directory.appendingPathComponent("history.corrupt-2026-02-01-ABCDEF12.json")
+        for url in [old, recent] { try Data("{}".utf8).write(to: url) }
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date.now.addingTimeInterval(-HistoryStore.backupLifetime - 60)], ofItemAtPath: old.path
+        )
+        let store = HistoryStore(storageDirectory: directory)
+        _ = store.load()
+        #expect(!FileManager.default.fileExists(atPath: old.path))
+        #expect(FileManager.default.fileExists(atPath: recent.path))
+        store.deleteBackups()
+        store.flush()
+        #expect(!store.hasQuarantinedHistory)
     }
 
     @Test("Async load delivers the saved history")
