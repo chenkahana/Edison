@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        part: [versus]
+        part: [mac script, memory]
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 35
@@ -32,7 +32,7 @@ jobs:
         run: bash scripts/perf/setup.sh "$HOME/perf"
       - name: Get the published app
         run: |
-          gh release download v2.7.0 -p Edison.dmg -D "$HOME/perf"
+          gh release download v2.7.1 -p Edison.dmg -D "$HOME/perf"
           shasum -a 256 "$HOME/perf/Edison.dmg"
           hdiutil attach -nobrowse -readonly -mountpoint "$HOME/perf/dmg" "$HOME/perf/Edison.dmg" > /dev/null
           ditto "$HOME/perf/dmg/Edison - Clipboard Manager.app" "/Applications/Edison - Clipboard Manager.app"
@@ -72,7 +72,12 @@ jobs:
         run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.7.0 motion
       - name: Memory after 100 captures
         if: matrix.part == 'memory'
-        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.7.0 memory
+        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.7.1 memory
+      - name: Try the script for a real Mac
+        if: matrix.part == 'mac script'
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.7.1 script
       - name: Profile
         if: contains(matrix.part, 'profile')
         run: |

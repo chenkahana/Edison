@@ -339,18 +339,18 @@ def after_captures():
     launch(limit=2500)
     note("memory", {"captures": 0, **memory()[0]})
     taken = 0
-    for target in (100,):
+    for target in (1000,):
         began = time.time()
         while taken < target:
             probe("key", 5, "hyper")
             taken += 1
-            time.sleep(1.6)
-            if taken % 25 == 0:
+            time.sleep(1.0)
+            if taken % 100 == 0:
                 note("memory while capturing", {"captures": taken, "seconds": round(time.time() - began), **memory()[0]})
         # Until Vision has read them all, then one idle minute.
         waited = time.time()
         stored = read = 0
-        while time.time() - waited < 900:
+        while time.time() - waited < 480:
             time.sleep(10)
             stored, read = screenshots()
             if stored and stored == read:
@@ -361,6 +361,32 @@ def after_captures():
         value, text = memory()
         note("memory", {"captures": taken, "stage": "one idle minute later", **value})
         open(f"{OUT}/vmmap-{taken}.txt", "w").write(text)
+
+
+def script():
+    """Runs mac-check.py the way a person would: Edison closed, then opening the Hub and scrolling when it asks."""
+    launch()
+    quit_edison()
+    given = arguments(limit=2500)
+    for key, value in zip(given[::2], given[1::2]):
+        kind = ["-data", value.strip("<>")] if value.startswith("<") else ["-bool", value]
+        print(sh("defaults", "write", os.path.join(DATA, "../../Preferences/com.chenkahana.Edison"), key[1:], *kind).stderr, end="")
+    sh("killall", "cfprefsd")
+    install(2500)
+    path = f"{OUT}/mac-check.log"
+    person = subprocess.Popen([sys.executable, "-u", os.path.join(HERE, "mac-check.py"), "--debug"], stdin=subprocess.PIPE,
+                              stdout=open(path, "w"), stderr=subprocess.STDOUT, text=True)
+    person.stdin.write("\n" * 5)
+    person.stdin.flush()
+    began, scrolled = time.time(), False
+    while person.poll() is None and time.time() - began < 600:
+        if not scrolled and "scroll now" in open(path).read():
+            scrolled = True
+            note("script hub", probe("hub", "keep"))
+            note("script scroll", probe("scroll", 8))
+        time.sleep(0.5)
+    person.kill()
+    print(open(path).read(), flush=True)
 
 
 def profile():
@@ -432,7 +458,7 @@ def main():
         probe("key", 53)
         time.sleep(4)
     for scenario in SCENARIOS:
-        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus}[scenario]()
+        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "script": script}[scenario]()
     quit_edison()
 
 
