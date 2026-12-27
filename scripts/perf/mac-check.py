@@ -137,13 +137,26 @@ def scroll_check():
         debug(open(notes).read())
         return result("Scrolling: Instruments didn't finish saving, so late frames weren't counted")
     schemas = re.findall(r'schema="([^"]*)"', sh("xcrun", "xctrace", "export", "--input", trace, "--toc"))
-    if "hitches" not in schemas:
-        return result(f"Scrolling: no dropped-frame table in the recording ({', '.join(sorted(set(schemas)))[:300]})")
-    rows = table_rows(trace, "hitches")
-    debug(f"{sorted(set(schemas))}, {len(rows)} rows {rows[:3]}")
-    late = [float(row["duration"][0]) / 1e6 for row in rows
-            if any(NAME in (shown or "") for _, shown in row.values()) and (row.get("duration") or (None,))[0]]
-    result(f"Scrolling: {len(late)} late frames in Edison in 15 s, {sum(late):.0f} ms late in total, worst {max(late, default=0):.0f} ms")
+    table = next((name for name in ("hitches-summary", "hitches") if name in schemas), None)
+    if not table:
+        return result("Scrolling: no dropped-frame table in the recording")
+    rows = table_rows(trace, table)
+    debug(f"{table}: {len(rows)} rows {rows[:3]}")
+    if "--debug" in sys.argv:
+        for name in ("hitches-lifetime-interval", "hitches-ca-commit-interval"):
+            sample = table_rows(trace, name)
+            debug(f"{name}: {len(sample)} rows {sample[:2]}")
+    late, elsewhere = [], 0
+    for row in rows:
+        length = next((raw for name, (raw, _) in row.items() if name and "duration" in name and raw), None)
+        if length is None:
+            continue
+        if any(NAME in (shown or "") for _, shown in row.values()):
+            late.append(float(length) / 1e6)
+        else:
+            elsewhere += 1
+    result(f"Scrolling: {len(late)} late frames in Edison in 15 s, {sum(late):.0f} ms late in total, worst {max(late, default=0):.0f} ms "
+           f"({elsewhere} late frames not marked as Edison's)")
 
 
 def model_check(log):
