@@ -146,6 +146,9 @@ def scroll_check():
         for name in ("hitches-lifetime-interval", "hitches-ca-commit-interval"):
             sample = table_rows(trace, name)
             debug(f"{name}: {len(sample)} rows {sample[:2]}")
+    # No late frames only means something if any frames were recorded.
+    if not rows and not table_rows(trace, "display-surface-swap"):
+        return result("Scrolling: Instruments recorded no frames, so late frames weren't counted")
     late, elsewhere = [], 0
     for row in rows:
         length = next((raw for name, (raw, _) in row.items() if name and "duration" in name and raw), None)
