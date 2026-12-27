@@ -63,11 +63,20 @@ jobs:
           )"
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
           xcodebuild -version
+          echo "XCODE_BUILD=$(xcodebuild -version | awk '/Build version/ {print $3}')" >> "$GITHUB_ENV"
+
+      # Sparkle only, keyed on the pinned version. release.yml always downloads it fresh.
+      - name: Cache Swift packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: spm-timing-miss-${{ runner.os }}-${{ env.XCODE_BUILD }}-${{ hashFiles('Edison.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Build Debug (Xcode scheme)
         run: |
           xcodebuild build \
             -project Edison.xcodeproj \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -scheme "Edison" \
             -destination "platform=macOS" \
             -configuration Debug \
@@ -78,6 +87,7 @@ jobs:
         run: |
           xcodebuild build \
             -project Edison.xcodeproj \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -scheme "Edison" \
             -destination "platform=macOS" \
             -configuration Release \
@@ -87,6 +97,7 @@ jobs:
         run: |
           xcodebuild archive \
             -project Edison.xcodeproj \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -scheme "Edison" \
             -destination "generic/platform=macOS" \
             -configuration Release \
@@ -113,6 +124,7 @@ jobs:
         run: |
           xcodebuild build \
             -project Edison.xcodeproj \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             -scheme "Edison DMG" \
             -destination "platform=macOS" \
             -configuration Release \
