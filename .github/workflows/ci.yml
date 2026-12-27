@@ -36,9 +36,14 @@ jobs:
       - name: Test
         run: swift test
 
-  xcode-test:
+  # One runner per Xcode build, so the slowest build sets the time instead of the sum of all four.
+  xcode-build:
     runs-on: macos-15
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [debug, release, archive, dmg]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,6 +70,7 @@ jobs:
           xcodebuild -version
 
       - name: Build Debug (Xcode scheme)
+        if: matrix.build == 'debug'
         run: |
           xcodebuild build \
             -project Edison.xcodeproj \
@@ -75,6 +81,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO
 
       - name: Build Release with warnings as errors
+        if: matrix.build == 'release'
         run: |
           xcodebuild build \
             -project Edison.xcodeproj \
@@ -84,6 +91,7 @@ jobs:
             CODE_SIGNING_ALLOWED=NO
 
       - name: Archive unsigned Release
+        if: matrix.build == 'archive'
         run: |
           xcodebuild archive \
             -project Edison.xcodeproj \
@@ -110,6 +118,7 @@ jobs:
           test "$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleVersion' "$RUNNER_TEMP/Edison.xcarchive/Info.plist")" = "4"
 
       - name: Build the DMG variant (with Sparkle)
+        if: matrix.build == 'dmg'
         run: |
           xcodebuild build \
             -project Edison.xcodeproj \
@@ -117,3 +126,17 @@ jobs:
             -destination "platform=macOS" \
             -configuration Release \
             CODE_SIGNING_ALLOWED=NO
+
+  # The required check: green only when all four Xcode builds passed.
+  xcode-test:
+    needs: xcode-build
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+
+    steps:
+      - name: Require every Xcode build
+        env:
+          RESULT: ${{ needs.xcode-build.result }}
+        run: test "$RESULT" = success
