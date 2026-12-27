@@ -58,10 +58,15 @@ struct CaptureFromMemoryTests {
         }
     }
 
-    /// A capture whose PNG isn't encoded until `thumbnailShown` is signalled; it fails if that never happens.
+    /// A capture whose PNG isn't encoded until `thumbnailShown` is signalled. A failed first encode is repaired
+    /// without an error, so running out of time has to be recorded here. Other suites can hold the main thread for
+    /// half a minute.
     private func heldCapture(until thumbnailShown: DispatchSemaphore) throws -> CapturedImage {
         CapturedImage(try gradient(), pointSize: CGSize(width: 30, height: 20)) { input in
-            guard thumbnailShown.wait(timeout: .now() + 20) == .success else { throw CocoaError(.fileWriteUnknown) }
+            guard thumbnailShown.wait(timeout: .now() + 120) == .success else {
+                Issue.record("The capture waited for its PNG before it was shown or opened")
+                throw CocoaError(.fileWriteUnknown)
+            }
             return try input.encode()
         }
     }

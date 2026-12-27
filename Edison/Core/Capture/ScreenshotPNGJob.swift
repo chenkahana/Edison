@@ -20,7 +20,8 @@ final class ScreenshotPNGJob: NSObject, NSPasteboardItemDataProvider, @unchecked
     }
 
     typealias Encoder = @Sendable (Input) throws -> Data
-    private static let queue = DispatchQueue(label: "edison.screenshot.png", qos: .userInitiated)
+    /// One per job, so a new capture never waits for an editor export.
+    private let queue = DispatchQueue(label: "edison.screenshot.png", qos: .userInitiated)
     private let finished = DispatchGroup()
     private let lock = NSLock()
     private var result: Result<Data, Error>?
@@ -28,7 +29,7 @@ final class ScreenshotPNGJob: NSObject, NSPasteboardItemDataProvider, @unchecked
     init(input: Input, encode: @escaping Encoder) {
         super.init()
         finished.enter()
-        Self.queue.async { [self] in
+        queue.async { [self] in
             let result = autoreleasepool { Result { try encode(input) } }
             lock.withLock { self.result = result }
             finished.leave()
@@ -41,7 +42,7 @@ final class ScreenshotPNGJob: NSObject, NSPasteboardItemDataProvider, @unchecked
 
     func data() async throws -> Data {
         try await withCheckedThrowingContinuation { continuation in
-            finished.notify(queue: Self.queue) { [self] in
+            finished.notify(queue: queue) { [self] in
                 continuation.resume(with: encodedResult())
             }
         }
