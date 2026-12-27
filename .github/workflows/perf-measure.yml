@@ -1,0 +1,41 @@
+name: Performance measurement
+# Throwaway branch: times published and local builds on one Mac. Publishes nothing, and never merges to main.
+on:
+  push:
+    branches: [perf/measure]
+permissions:
+  contents: read
+concurrency:
+  group: perf-measure
+  cancel-in-progress: false
+jobs:
+  measure:
+    runs-on: macos-15
+    timeout-minutes: 240
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up this runner
+        run: bash scripts/perf/setup.sh "$HOME/perf"
+      - name: Get the published app
+        run: |
+          gh release download v2.6.3 -p Edison.dmg -D "$HOME/perf"
+          shasum -a 256 "$HOME/perf/Edison.dmg"
+          hdiutil attach -nobrowse -readonly -mountpoint "$HOME/perf/dmg" "$HOME/perf/Edison.dmg" > /dev/null
+          ditto "$HOME/perf/dmg/Edison - Clipboard Manager.app" "/Applications/Edison - Clipboard Manager.app"
+          hdiutil detach "$HOME/perf/dmg" > /dev/null
+      - name: Speed and profile
+        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3 speed profile
+      - name: Memory
+        if: always()
+        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3-memory memory
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: perf
+          path: ~/perf/out
+          retention-days: 30

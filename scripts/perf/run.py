@@ -1,0 +1,270 @@
+"""Runs Edison's performance scenarios on a CI Mac and writes results.json.
+
+    run.py APP WORK_FOLDER LABEL SCENARIO…
+
+Scenarios: speed (launch, Hub, search, scroll, capture), memory (100 and 1000 captures), profile (samples while busy).
+"""
+import json, os, re, shutil, statistics, subprocess, sys, time
+from datetime import datetime
+
+APP, WORK, LABEL = sys.argv[1], sys.argv[2], sys.argv[3]
+SCENARIOS = sys.argv[4:]
+HERE = os.path.dirname(os.path.abspath(__file__))
+NAME = "Edison - Clipboard Manager"
+DATA = os.path.expanduser("~/Library/Containers/com.chenkahana.Edison/Data/Library/Application Support/Edison")
+OUT = os.path.join(WORK, "out", LABEL)
+KEYS = {"openHub": 9, "captureScreenshot": 1, "pasteAsPlainText": 35, "captureWindow": 13, "captureFullScreen": 5,
+        "capturePreviousArea": 15, "editLastScreenshot": 14, "toggleHistoryPause": 46}
+results = {}
+
+
+def sh(*command, **options):
+    return subprocess.run(command, capture_output=True, text=True, **options)
+
+
+def note(name, value):
+    results.setdefault(name, []).append(value)
+    brief = {k: v for k, v in value.items() if k != "signposts"} if isinstance(value, dict) else value
+    if isinstance(brief, dict) and isinstance(brief.get("main"), dict):
+        brief = {**brief, "main": {k: v for k, v in brief["main"].items() if k != "stalls"}}
+    print(f"{LABEL} | {name} | {json.dumps(brief)}", flush=True)
+    with open(os.path.join(OUT, "results.json"), "w") as file:
+        json.dump(results, file, indent=1)
+
+
+def probe(*arguments, optional=False):
+    done = sh(os.path.join(WORK, "probe"), *map(str, arguments))
+    try:
+        value = json.loads(done.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        value = {"error": (done.stdout + done.stderr)[-400:]}
+    if "error" in value and not optional:
+        note("problems", {"command": arguments[0], **value})
+    return value
+
+
+def pid():
+    return sh("pgrep", "-x", NAME).stdout.split("\n")[0]
+
+
+def quit_edison():
+    sh("pkill", "-9", "-x", NAME)
+    time.sleep(1.5)
+
+
+def arguments(limit=20000, intelligence=True):
+    settings = {"schemaVersion": 1, "privacy": {"historyLimit": limit}, "intelligence": {"isEnabled": intelligence}}
+    shortcuts = {"map": [part for name, code in KEYS.items() for part in (name, {"keyCode": code, "modifiers": 6400})]}
+    data = lambda value: "<" + json.dumps(value).encode().hex() + ">"
+    return ["-edison.firstRun.done", "YES", "-SUEnableAutomaticChecks", "NO",
+            "-edison.settings.v1", data(settings), "-edison.shortcuts.v2", data(shortcuts)]
+
+
+class Signposts:
+    """Edison's own signposts, streamed for as long as the block runs."""
+    def __enter__(self):
+        self.path = os.path.join(WORK, "signposts.ndjson")
+        self.file = open(self.path, "w")
+        self.process = subprocess.Popen(["log", "stream", "--signpost", "--style", "ndjson", "--predicate",
+                                         'subsystem == "com.chenkahana.Edison"'], stdout=self.file, stderr=subprocess.DEVNULL)
+        time.sleep(2)
+        return self
+
+    def __exit__(self, *_):
+        self.process.terminate()
+        self.process.wait()
+        self.file.close()
+
+    def intervals(self, since=0.0, until=1e12):
+        time.sleep(1.5)
+        begun, found = {}, []
+        for line in open(self.path):
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            name, kind = event.get("signpostName"), event.get("signpostType")
+            if not name or not kind:
+                continue
+            at = datetime.strptime(event["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
+            key = (name, event.get("signpostID"), event.get("processID"))
+            if kind == "begin":
+                begun[key] = at
+            elif kind == "end" and key in begun:
+                start = begun.pop(key)
+                if since <= start <= until:
+                    found.append({"name": name, "start": start, "end": at, "ms": round((at - start) * 1000, 2)})
+        return found
+
+
+def install(count):
+    quit_edison()
+    shutil.rmtree(DATA, ignore_errors=True)
+    os.makedirs(DATA)
+    if count:
+        source = os.path.join(WORK, f"history-{count}")
+        if not os.path.exists(source):
+            sh(sys.executable, os.path.join(HERE, "history.py"), source, str(count), os.path.join(WORK, "pictures"), check=True)
+        sh("cp", "-Rc", source + "/.", DATA, check=True)
+        note("history size", {"entries": count, "json MB": round(os.path.getsize(DATA + "/history.json") / 1e6, 2)})
+
+
+def launch(posts=None, **options):
+    value = probe("launch", APP, *arguments(**options))
+    if posts and "t0" in value:
+        load = [p for p in posts.intervals(value["t0"]) if p["name"] == "History Load"]
+        if load:
+            loaded = load[0]["end"]
+            # Edison is usable once the history is in and its main thread has caught up.
+            busy = [start + length / 1000 for start, length in value["main"].get("stalls", []) if start < loaded + 6]
+            value["loadSignpost"] = load[0]["ms"]
+            value["historyLoaded"] = round((loaded - value["t0"]) * 1000, 1)
+            value["ready"] = round((max([loaded] + busy) - value["t0"]) * 1000, 1)
+            value["blockedAfterLoad"] = round(sum(length for start, length in value["main"]["stalls"] if start + length / 1000 > loaded), 1)
+    return value
+
+
+def memory():
+    text = sh("sudo", "vmmap", "--summary", pid()).stdout
+    scale = {"K": 1 / 1024, "M": 1, "G": 1024}
+    read = lambda label: next((round(float(n) * scale[u], 1) for n, u in re.findall(re.escape(label) + r":\s+([\d.]+)([KMG])", text)), None)
+    helper = sh("pgrep", "-x", "VisionService").stdout.strip()
+    return {"MB": read("Physical footprint"), "peak MB": read("Physical footprint (peak)"), "helper running": bool(helper)}, text
+
+
+def loaded_count():
+    return len(json.load(open(DATA + "/history.json"))["items"])
+
+
+def screenshots():
+    items = json.load(open(DATA + "/history.json"))["items"]
+    images = [i for i in items if "image" in i["payload"]]
+    return len(images), sum((i.get("intelligence") or {}).get("visionPass") is not None for i in images)
+
+
+def speed():
+    for count in (0, 1000, 10000):
+        install(count)
+        with Signposts() as posts:
+            for kind in ("cold", "warm"):
+                for _ in range(5):
+                    quit_edison()
+                    if kind == "cold":
+                        sh("sudo", "purge")
+                        time.sleep(3)
+                    note(f"launch {kind} {count}", launch(posts))
+            note(f"after launch {count}", memory()[0])
+            for index in range(8):
+                shot = ("shot", f"{OUT}/hub-{count}.png") if index == 7 else ()
+                note(f"hub {'first' if index == 0 else 'again'} {count}", probe("hub", *shot))
+            if count:
+                probe("hub", "keep")
+                for text in ("zephyrquartz", "invoice total"):
+                    for turn in range(3):
+                        value = probe("type", text, *([f"{OUT}/search-{count}-{text[:4]}.png"] if turn == 0 else []))
+                        if "t0" in value:
+                            value["filter"] = [p["ms"] for p in posts.intervals(value["t0"], value["t1"]) if p["name"] == "Search Filter"]
+                        note(f"search {count} {text}", value)
+                probe("key", 53)
+                time.sleep(1)
+                probe("hub", "keep")
+                note(f"scroll {count}", probe("scroll", 8))
+                note(f"scroll {count}", probe("scroll", 8))
+                note(f"after scroll {count}", memory()[0])
+                note(f"arrows {count}", probe("arrows", 40))
+                probe("key", 53)
+                time.sleep(1)
+            copies = probe("copies", 6)
+            if "t0" in copies:
+                copies["signposts"] = [(p["name"], p["ms"]) for p in posts.intervals(copies["t0"])]
+                copies["save"] = [p["ms"] for p in posts.intervals(copies["t0"]) if p["name"] == "History Save"]
+            note(f"copies {count}", copies)
+            for kind in ("full", "area"):
+                for _ in range(8):
+                    value = probe("capture", kind)
+                    if "t0" in value:
+                        value["capture"] = [p["ms"] for p in posts.intervals(value["t0"] - 5) if p["name"] == "Capture"][-1:]
+                    note(f"capture {kind} {count}", value)
+                    time.sleep(7)
+            time.sleep(45)
+            note(f"idle {count}", {**probe("idle", 60), **memory()[0]})
+            left = [f for f in os.listdir(DATA) if "corrupt" in f]
+            note(f"check {count}", {"entries on disk": loaded_count(), "corrupt files": left})
+
+
+def after_captures():
+    install(0)
+    launch(limit=2500)
+    note("memory", {"captures": 0, **memory()[0]})
+    taken = 0
+    for target in (100, 1000):
+        began = time.time()
+        while taken < target:
+            probe("key", 5, "hyper")
+            taken += 1
+            time.sleep(1.6)
+            if taken % 50 == 0:
+                note("memory while capturing", {"captures": taken, "seconds": round(time.time() - began), **memory()[0]})
+        # Until Vision has read them all, then one idle minute.
+        waited = time.time()
+        stored = read = 0
+        while time.time() - waited < 4500:
+            time.sleep(10)
+            stored, read = screenshots()
+            if stored and stored == read:
+                break
+        note("memory", {"captures": taken, "stage": "analysis done", "stored": stored, "read": read,
+                        "analysis tail s": round(time.time() - waited), **memory()[0]})
+        time.sleep(60)
+        value, text = memory()
+        note("memory", {"captures": taken, "stage": "one idle minute later", **value})
+        open(f"{OUT}/vmmap-{taken}.txt", "w").write(text)
+
+
+def profile():
+    install(10000)
+    sampler = lambda name, seconds: subprocess.Popen(["sudo", "sample", NAME, str(seconds), "1", "-wait", "-mayDie", "-file", f"{OUT}/sample-{name}.txt"],
+                                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    def during(name, seconds, *steps):
+        watcher = sampler(name, seconds)
+        time.sleep(1)
+        for step in steps:
+            step()
+        watcher.wait()
+    during("launch", 5, launch)
+    during("hub", 4, lambda: probe("hub"), lambda: probe("hub"))
+    probe("hub", "keep")
+    during("search", 6, lambda: probe("type", "zephyrquartz"))
+    during("scroll", 7, lambda: probe("scroll", 8))
+    probe("key", 53)
+    time.sleep(1)
+    during("copies", 6, lambda: probe("copies", 4))
+    during("capture", 4, lambda: probe("capture", "full"))
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    pictures = os.path.join(WORK, "pictures")
+    if not os.path.exists(pictures):
+        os.makedirs(pictures)
+        probe("images", pictures, 40)
+    info = lambda key: sh("defaults", "read", APP + "/Contents/Info.plist", key).stdout.strip()
+    note("machine", {"build": f"{info('CFBundleShortVersionString')} ({info('CFBundleVersion')})", "label": LABEL,
+                     "model": sh("sysctl", "-n", "hw.model").stdout.strip(), "chip": sh("sysctl", "-n", "machdep.cpu.brand_string").stdout.strip(),
+                     "cores": sh("sysctl", "-n", "hw.ncpu").stdout.strip(), "memory GB": int(sh("sysctl", "-n", "hw.memsize").stdout) // 2**30,
+                     "macOS": sh("sw_vers", "-productVersion").stdout.strip(), "image": os.environ.get("ImageVersion", "")})
+    # The first captures on a new Mac bring up macOS's own reminder; get that over with. This also makes the container.
+    quit_edison()
+    launch()
+    for _ in range(2):
+        probe("capture", "full", optional=True)
+        time.sleep(3)
+        probe("allow")
+        probe("key", 53)
+        time.sleep(4)
+    for scenario in SCENARIOS:
+        {"speed": speed, "memory": after_captures, "profile": profile}[scenario]()
+    quit_edison()
+
+
+main()
