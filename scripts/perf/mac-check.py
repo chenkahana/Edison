@@ -3,11 +3,11 @@
 
     python3 mac-check.py
 
-Best run right after restarting, before Edison is open. Takes about two minutes and asks you to scroll once.
+Best run right after restarting, before Edison is open. Takes up to five minutes and asks you to scroll once.
 It changes no settings and sends nothing anywhere. It does copy five made-up paragraphs, which replaces your clipboard
 and adds five entries to Edison's history; each starts with "Edison speed check", so they are easy to find and delete.
 """
-import glob, json, os, platform, re, shutil, statistics, subprocess, sys, tempfile, time
+import json, os, platform, re, shutil, signal, statistics, subprocess, sys, tempfile, time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
@@ -32,6 +32,11 @@ def result(line):
 
 def pid():
     return sh("pgrep", "-x", NAME).split("\n")[0]
+
+
+def debug(line):
+    if "--debug" in sys.argv:
+        say("DEBUG " + line)
 
 
 def cpu_seconds():
@@ -98,44 +103,53 @@ def table_rows(trace, schema):
 def scroll_check():
     if not sh("xcode-select", "-p").endswith("Contents/Developer") or not sh("xcrun", "--find", "xctrace"):
         return result("Scrolling: skipped, it needs Xcode")
-    say("\nNext, scrolling. Press Return here and wait for the chime. Then open the Hub, scroll your history")
+    say("\nLast, scrolling. Press Return here and wait for the chime. Then open the Hub, scroll your history")
     input("steadily back and forth until the second chime (about 15 seconds). Press Return to start: ")
-    trace = os.path.join(WORK, "scroll.trace")
-    recorder = subprocess.Popen(["xcrun", "xctrace", "record", "--template", "Animation Hitches", "--all-processes",
-                                 "--time-limit", "18s", "--no-prompt", "--output", trace],
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    output = ""
-    for line in recorder.stdout:
-        output += line
-        if "Starting recording" in line or "Ctrl-C" in line:
-            break
-    if recorder.poll() is not None:
-        return result("Scrolling: Instruments couldn't record: " + output.strip()[-200:])
+    trace, notes = os.path.join(WORK, "scroll.trace"), os.path.join(WORK, "xctrace.txt")
+    # Only the dropped-frame instrument: the whole template also profiles every app, and can take minutes to save.
+    instruments = sh("xcrun", "xctrace", "list", "instruments").split("\n")
+    debug(f"instruments {[i for i in instruments if re.search('hitch|display|anim', i, re.I)]}")
+    what = ["--instrument", "Hitches"] if "Hitches" in instruments else ["--template", "Animation Hitches"]
+    recorder = subprocess.Popen(["xcrun", "xctrace", "record", *what, "--all-processes", "--time-limit", "18s", "--no-prompt",
+                                 "--output", trace], stdout=open(notes, "w"), stderr=subprocess.STDOUT)
+    waited = time.time()
+    while recorder.poll() is None and time.time() - waited < 60 and not re.search("Starting recording|Ctrl-C", open(notes).read()):
+        time.sleep(0.2)
     time.sleep(1)
+    if recorder.poll() is not None:
+        return result("Scrolling: Instruments couldn't record: " + open(notes).read().strip()[-200:])
     say("Open the Hub and scroll now…")
     chime()
     before = cpu_seconds()
     time.sleep(15)
     used = cpu_seconds() - before
     chime()
-    say("Thanks, you can stop. Reading the recording takes up to a minute…")
-    output += recorder.communicate(timeout=300)[0]
+    result(f"Scrolling: Edison used {used / 15 * 100:.0f}% of one core")
+    say("Thanks, you can stop. Reading the recording takes up to three minutes…")
+    try:
+        recorder.wait(timeout=150)
+    except subprocess.TimeoutExpired:
+        recorder.send_signal(signal.SIGINT)
+        try:
+            recorder.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            recorder.kill()
+        debug(open(notes).read())
+        return result("Scrolling: Instruments didn't finish saving, so late frames weren't counted")
     schemas = re.findall(r'schema="([^"]*)"', sh("xcrun", "xctrace", "export", "--input", trace, "--toc"))
     if "hitches" not in schemas:
         return result(f"Scrolling: no dropped-frame table in the recording ({', '.join(sorted(set(schemas)))[:300]})")
     rows = table_rows(trace, "hitches")
-    if "--debug" in sys.argv:
-        say(f"DEBUG schemas {sorted(set(schemas))}\nDEBUG {len(rows)} rows {rows[:3]}")
+    debug(f"{sorted(set(schemas))}, {len(rows)} rows {rows[:3]}")
     late = [float(row["duration"][0]) / 1e6 for row in rows
             if any(NAME in (shown or "") for _, shown in row.values()) and (row.get("duration") or (None,))[0]]
-    result(f"Scrolling: {len(late)} late frames in Edison in 15 s, {sum(late):.0f} ms late in total, worst {max(late, default=0):.0f} ms; "
-           f"CPU {used / 15 * 100:.0f}% of one core")
+    result(f"Scrolling: {len(late)} late frames in Edison in 15 s, {sum(late):.0f} ms late in total, worst {max(late, default=0):.0f} ms")
 
 
 def model_check(log):
     if int(platform.mac_ver()[0].split(".")[0]) < 26 and "--debug" not in sys.argv:
         return result("Text model: skipped, it needs macOS 26 or later")
-    say("\nLast, the on-device text model. This copies five made-up paragraphs, so it replaces what is on your clipboard.")
+    say("\nNext, the on-device text model. This copies five made-up paragraphs, so it replaces what is on your clipboard.")
     if input("Press Return to go on, or type s and Return to skip: ").strip().lower() == "s":
         return result("Text model: skipped")
     start, before = time.time(), cpu_seconds()
@@ -153,8 +167,7 @@ def model_check(log):
         found = re.match(r"(\w+): ([\d,.]+)\s?ms$", event.get("eventMessage") or "")
         if found:
             stages.setdefault(found[1], []).append(float(found[2].replace(",", "")))
-    if "--debug" in sys.argv:
-        say(f"DEBUG stages {stages}; messages {[e.get('eventMessage') for _, e in log.events(start)][:12]}")
+    debug(f"stages {stages}; messages {[e.get('eventMessage') for _, e in log.events(start)][:12]}")
     times = stages.get("textModel")
     result(f"Text model: {len(times)} texts, median {statistics.median(times):.0f} ms, slowest {max(times):.0f} ms" if times
            else "Text model: it didn't run (Apple Intelligence off, Low Power Mode, or Smart features off in Edison)")
@@ -170,11 +183,14 @@ def main():
            f"{int(sh('sysctl', '-n', 'hw.memsize')) // 2**30} GB, macOS {platform.mac_ver()[0]}")
     log = EdisonLog()
     try:
-        launch_check(apps[0], log)
-        if not pid():
-            return result("Edison isn't running, so the other checks were skipped")
-        scroll_check()
-        model_check(log)
+        for name, check in (("Launch", lambda: launch_check(apps[0], log)), ("Text model", lambda: model_check(log)), ("Scrolling", scroll_check)):
+            try:
+                if name != "Launch" and not pid():
+                    result(f"{name}: skipped, Edison isn't running")
+                else:
+                    check()
+            except Exception as error:  # one failed check mustn't lose the others
+                result(f"{name}: failed, {type(error).__name__}: {str(error)[:200]}")
     finally:
         log.process.terminate()
         shutil.rmtree(WORK, ignore_errors=True)
