@@ -102,7 +102,7 @@ func cpuSeconds(_ pid: pid_t) -> Double {
 // MARK: Commands
 
 switch args.first ?? "" {
-case "launch": // launch APP [arguments…]: starts Edison and watches it for 12 s
+case "launch": // launch APP [arguments…]: starts Edison and watches it for 8 s
     let configuration = NSWorkspace.OpenConfiguration()
     configuration.arguments = Array(args.dropFirst(2))
     configuration.activates = false
@@ -117,7 +117,7 @@ case "launch": // launch APP [arguments…]: starts Edison and watches it for 12
     opened.wait()
     guard pid > 0 else { fail("Edison didn't start") }
     let watch = MainThreadWatch(pid)
-    sleep(12)
+    sleep(8)
     out(["t0": start, "opened": ms(start), "pid": Int(pid), "main": watch.stop()])
 
 case "hub": // hub: opens the Hub with its shortcut, then closes it

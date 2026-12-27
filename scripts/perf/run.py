@@ -2,7 +2,8 @@
 
     run.py APP WORK_FOLDER LABEL SCENARIO…
 
-Scenarios: speed (launch, Hub, search, scroll, capture), memory (100 and 1000 captures), profile (samples while busy).
+Scenarios, each short enough for one job: launch, hub (opening, search, scroll, copies), capture, memory (100 captures),
+profile (samples while busy). "prepare" only writes the synthetic histories, so they can be cached.
 """
 import json, os, re, shutil, statistics, subprocess, sys, time
 from datetime import datetime
@@ -102,9 +103,7 @@ def install(count):
     shutil.rmtree(DATA, ignore_errors=True)
     os.makedirs(DATA)
     if count:
-        source = os.path.join(WORK, f"history-{count}")
-        if not os.path.exists(source):
-            sh(sys.executable, os.path.join(HERE, "history.py"), source, str(count), os.path.join(WORK, "pictures"), check=True)
+        source = os.path.join(WORK, "histories", str(count))
         sh("cp", "-Rc", source + "/.", DATA, check=True)
         note("history size", {"entries": count, "json MB": round(os.path.getsize(DATA + "/history.json") / 1e6, 2)})
 
@@ -142,8 +141,23 @@ def screenshots():
     return len(images), sum((i.get("intelligence") or {}).get("visionPass") is not None for i in images)
 
 
-def speed():
-    for count in (0, 1000, 10000):
+def prepare():
+    """The synthetic histories. Cached between runs, so every run times the same data."""
+    pictures = os.path.join(WORK, "histories", "pictures")
+    if not os.path.exists(pictures):
+        os.makedirs(pictures)
+        probe("images", pictures, 40)
+    if len(os.listdir(pictures)) != 80:
+        shutil.rmtree(pictures)
+        sys.exit("the sample pictures weren't written")
+    for count in (1000, 10000):
+        folder = os.path.join(WORK, "histories", str(count))
+        if not os.path.exists(folder):
+            sh(sys.executable, os.path.join(HERE, "history.py"), folder, str(count), pictures, check=True)
+
+
+def launches():
+    for count in (1000, 10000):
         install(count)
         with Signposts() as posts:
             for kind in ("cold", "warm"):
@@ -151,45 +165,61 @@ def speed():
                     quit_edison()
                     if kind == "cold":
                         sh("sudo", "purge")
-                        time.sleep(3)
+                        time.sleep(2)
                     note(f"launch {kind} {count}", launch(posts))
-            note(f"after launch {count}", memory()[0])
-            for index in range(8):
-                shot = ("shot", f"{OUT}/hub-{count}.png") if index == 7 else ()
+            time.sleep(20)
+            note(f"idle {count}", {**probe("idle", 30), **memory()[0]})
+            check(count)
+
+
+def check(count):
+    note(f"check {count}", {"entries on disk": loaded_count(), "corrupt files": [f for f in os.listdir(DATA) if "corrupt" in f]})
+
+
+def hub():
+    for count in (1000, 10000):
+        install(count)
+        with Signposts() as posts:
+            launch()
+            for index in range(6):
+                shot = ("shot", f"{OUT}/hub-{count}.png") if index == 5 else ()
                 note(f"hub {'first' if index == 0 else 'again'} {count}", probe("hub", *shot))
-            if count:
-                probe("hub", "keep")
-                for text in ("zephyrquartz", "invoice total"):
-                    for turn in range(3):
-                        value = probe("type", text, *([f"{OUT}/search-{count}-{text[:4]}.png"] if turn == 0 else []))
-                        if "t0" in value:
-                            value["filter"] = [p["ms"] for p in posts.intervals(value["t0"], value["t1"]) if p["name"] == "Search Filter"]
-                        note(f"search {count} {text}", value)
-                probe("key", 53)
-                time.sleep(1)
-                probe("hub", "keep")
+            for text in ("zephyrquartz", "invoice total"):
+                for turn in range(3):
+                    probe("hub", "keep")
+                    value = probe("type", text, *([f"{OUT}/search-{count}-{text[:4]}.png"] if turn == 0 else []))
+                    if "t0" in value:
+                        value["filter"] = [p["ms"] for p in posts.intervals(value["t0"], value["t1"]) if p["name"] == "Search Filter"]
+                    note(f"search {count} {text}", value)
+                    probe("key", 53)  # typing ends with one Esc, which clears the search; this one closes the Hub
+                    time.sleep(1)
+            probe("hub", "keep")
+            for _ in range(2):
                 note(f"scroll {count}", probe("scroll", 8))
-                note(f"scroll {count}", probe("scroll", 8))
-                note(f"after scroll {count}", memory()[0])
-                note(f"arrows {count}", probe("arrows", 40))
-                probe("key", 53)
-                time.sleep(1)
+            note(f"arrows {count}", probe("arrows", 40))
+            probe("key", 53)
+            note(f"after scroll {count}", memory()[0])
             copies = probe("copies", 6)
             if "t0" in copies:
-                copies["signposts"] = [(p["name"], p["ms"]) for p in posts.intervals(copies["t0"])]
                 copies["save"] = [p["ms"] for p in posts.intervals(copies["t0"]) if p["name"] == "History Save"]
             note(f"copies {count}", copies)
+            check(count)
+
+
+def captures():
+    for count in (1000, 10000):
+        install(count)
+        with Signposts() as posts:
+            launch()
             for kind in ("full", "area"):
                 for _ in range(8):
                     value = probe("capture", kind)
                     if "t0" in value:
                         value["capture"] = [p["ms"] for p in posts.intervals(value["t0"] - 5) if p["name"] == "Capture"][-1:]
                     note(f"capture {kind} {count}", value)
-                    time.sleep(7)
-            time.sleep(45)
-            note(f"idle {count}", {**probe("idle", 60), **memory()[0]})
-            left = [f for f in os.listdir(DATA) if "corrupt" in f]
-            note(f"check {count}", {"entries on disk": loaded_count(), "corrupt files": left})
+                    time.sleep(6.5)
+            sizes = sorted(os.scandir(DATA + "/images"), key=lambda f: -f.stat().st_mtime)[:2]
+            note(f"capture files {count}", [f.stat().st_size for f in sizes])
 
 
 def after_captures():
@@ -197,18 +227,18 @@ def after_captures():
     launch(limit=2500)
     note("memory", {"captures": 0, **memory()[0]})
     taken = 0
-    for target in (100, 1000):
+    for target in (100,):
         began = time.time()
         while taken < target:
             probe("key", 5, "hyper")
             taken += 1
             time.sleep(1.6)
-            if taken % 50 == 0:
+            if taken % 25 == 0:
                 note("memory while capturing", {"captures": taken, "seconds": round(time.time() - began), **memory()[0]})
         # Until Vision has read them all, then one idle minute.
         waited = time.time()
         stored = read = 0
-        while time.time() - waited < 4500:
+        while time.time() - waited < 900:
             time.sleep(10)
             stored, read = screenshots()
             if stored and stored == read:
@@ -244,10 +274,9 @@ def profile():
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    pictures = os.path.join(WORK, "pictures")
-    if not os.path.exists(pictures):
-        os.makedirs(pictures)
-        probe("images", pictures, 40)
+    prepare()
+    if SCENARIOS == ["prepare"]:
+        return
     info = lambda key: sh("defaults", "read", APP + "/Contents/Info.plist", key).stdout.strip()
     note("machine", {"build": f"{info('CFBundleShortVersionString')} ({info('CFBundleVersion')})", "label": LABEL,
                      "model": sh("sysctl", "-n", "hw.model").stdout.strip(), "chip": sh("sysctl", "-n", "machdep.cpu.brand_string").stdout.strip(),
@@ -263,7 +292,7 @@ def main():
         probe("key", 53)
         time.sleep(4)
     for scenario in SCENARIOS:
-        {"speed": speed, "memory": after_captures, "profile": profile}[scenario]()
+        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile}[scenario]()
     quit_edison()
 
 

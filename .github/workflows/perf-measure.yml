@@ -10,8 +10,15 @@ concurrency:
   cancel-in-progress: false
 jobs:
   measure:
+    # One Mac at a time, for at most 35 minutes. Edit the list to choose what the next push measures.
+    strategy:
+      fail-fast: true
+      max-parallel: 1
+      matrix:
+        part: [launch, stages]
+    name: ${{ matrix.part }}
     runs-on: macos-15
-    timeout-minutes: 240
+    timeout-minutes: 35
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -28,14 +35,33 @@ jobs:
           hdiutil attach -nobrowse -readonly -mountpoint "$HOME/perf/dmg" "$HOME/perf/Edison.dmg" > /dev/null
           ditto "$HOME/perf/dmg/Edison - Clipboard Manager.app" "/Applications/Edison - Clipboard Manager.app"
           hdiutil detach "$HOME/perf/dmg" > /dev/null
-      - name: Speed and profile
-        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3 speed profile
-      - name: Memory
-        if: always()
-        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3-memory memory
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: histories
+        with:
+          path: ~/perf/histories
+          key: perf-histories-1
+      - name: Write the histories
+        if: steps.histories.outputs.cache-hit != 'true'
+        run: time python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" prepare prepare
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        if: steps.histories.outputs.cache-hit != 'true'
+        with:
+          path: ~/perf/histories
+          key: perf-histories-1
+      - name: Time the separate steps
+        if: matrix.part == 'stages'
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          cp scripts/perf/StageTimings.swift Edison/Tests/
+          PERF_HISTORIES="$HOME/perf/histories" swift test -c release -Xswiftc -enable-testing --filter StageTimings 2>&1 | tee /tmp/stages.log | grep -E "^STAGE|error|failed|passed" || true
+          mkdir -p "$HOME/perf/out" && cp /tmp/stages.log "$HOME/perf/out/"
+          grep -q "^STAGE" /tmp/stages.log
+      - name: Measure
+        if: matrix.part != 'stages'
+        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3-${{ matrix.part }} ${{ matrix.part }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: perf
+          name: perf-${{ matrix.part }}
           path: ~/perf/out
           retention-days: 30
