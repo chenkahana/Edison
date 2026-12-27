@@ -4,6 +4,7 @@
 
 - A capture's thumbnail appears right away, instead of waiting for the PNG to be written and read back.
 - Filtering a long history by kind, such as code, terminal or link, is fast again.
+- Typing in search on a long history no longer re-reads the text of every item on each key.
 
 ## 2.7.0 — 2026-12-27
 
