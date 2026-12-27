@@ -397,7 +397,7 @@ extension ClipboardItem {
     }
 }
 
-private enum ClipboardContentKindCache {
+enum ClipboardContentKindCache {
     final class Entry {
         let kind: ClipboardContentKind
         let isConfident: Bool
@@ -408,9 +408,8 @@ private enum ClipboardContentKindCache {
         }
     }
 
-    static let shared: NSCache<NSUUID, Entry> = {
-        let cache = NSCache<NSUUID, Entry>()
-        cache.countLimit = 2_000
-        return cache
-    }()
+    /// No count limit. With one below the length of the history, a pass over every item evicts entries it needs
+    /// again on the next pass, so filtering by kind classified thousands of items on the main thread each time.
+    /// An entry is an enum and a flag, and the system can still empty the cache when memory is short.
+    static let shared = NSCache<NSUUID, Entry>()
 }
