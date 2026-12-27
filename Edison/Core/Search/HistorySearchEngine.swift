@@ -101,6 +101,9 @@ struct HistorySearchQuery: Equatable {
 }
 
 struct HistorySearchEngine {
+    /// Shared by copies of this engine. Internal for tests.
+    let prepared = PreparedSearchCache()
+
     /// Items matching every word, in history order: those whose own text (or file name, or text
     /// read from the image) has every word come first, then those matched partly through topic tags.
     /// `relatedItemIDs` (search by meaning, best first) follow, if they pass the same filters and
@@ -120,41 +123,33 @@ struct HistorySearchEngine {
                 item.topics.contains { HistorySearchQuery.normalizedTopic($0).caseInsensitiveCompare(topic) == .orderedSame }
             }
         }
+        guard !parsed.terms.isEmpty else {
+            prepared.removeAll()
+            return candidates
+        }
+        let terms = parsed.terms.map { PreparedSearchTerm($0) }
         var exact: [ClipboardItem] = []
         var viaTopics: [ClipboardItem] = []
         var unmatched: [UUID: ClipboardItem] = [:]
-        for item in candidates {
-            if parsed.terms.allSatisfy({ matchesContent(item, term: $0) }) {
+        for (item, text) in zip(candidates, prepared.prepare(candidates)) {
+            if terms.allSatisfy({ matches(text.content, $0) }) {
                 exact.append(item)
-            } else if parsed.terms.allSatisfy({ matchesContent(item, term: $0) || matchesTopics(item, term: $0) }) {
+            } else if terms.allSatisfy({ matches(text.content, $0) || matches(text.topics, $0) }) {
                 viaTopics.append(item)
-            } else {
+            } else if !relatedItemIDs.isEmpty {
                 unmatched[item.id] = item
             }
         }
-        let related = parsed.terms.isEmpty ? [] : relatedItemIDs.compactMap { unmatched[$0] }
-        return exact + viaTopics + related
+        return exact + viaTopics + relatedItemIDs.compactMap { unmatched[$0] }
     }
 
-    private func matchesTopics(_ item: ClipboardItem, term: String) -> Bool {
-        item.topics.contains { $0.localizedStandardContains(term) }
+    private func matches(_ texts: [PreparedSearchText], _ term: PreparedSearchTerm) -> Bool {
+        texts.contains { $0.contains(term) }
     }
 
     private func matchesApplication(_ item: ClipboardItem, term: String) -> Bool {
         guard let application = item.sourceApplication else { return false }
         return (application.localizedName ?? "").localizedStandardContains(term)
             || application.bundleIdentifier.localizedStandardContains(term)
-    }
-
-    private func matchesContent(_ item: ClipboardItem, term: String) -> Bool {
-        switch item.payload {
-        case let .text(text):
-            return text.localizedStandardContains(term)
-        case .fileURL:
-            return item.fileURLs.contains { $0.lastPathComponent.localizedStandardContains(term) }
-        case .image:
-            return "image screenshot".localizedStandardContains(term)
-                || item.imageSearchText.contains { $0.localizedStandardContains(term) }
-        }
     }
 }
