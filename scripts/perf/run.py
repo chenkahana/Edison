@@ -279,16 +279,17 @@ def classify():
                 probe("hub", "keep")
                 if sampled:
                     path = f"{OUT}/sample-classify {name}.txt"
-                    watcher = subprocess.Popen(["sudo", "sample", NAME, "15" if count > 5000 else "5", "1", "-mayDie", "-file", path],
+                    watcher = subprocess.Popen(["sudo", "sample", NAME, "20" if count > 5000 else "10", "1", "-mayDie", "-file", path],
                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    time.sleep(1)
+                    time.sleep(3)  # it reads symbols before it starts recording
                 value = probe("type", "type:code")
                 if "t0" in value:
                     value["filter"] = [p["ms"] for p in posts.intervals(value["t0"], value["t1"] + 5) if p["name"] == "Search Filter"]
                 note(f"classify {name}{' while sampled' if sampled else ''}", value)
                 if sampled:
                     watcher.wait()
-                probe("key", 53)
+                # Typing can still be catching up; a key sent meanwhile left the Hub open for the next turn.
+                time.sleep(6 if count > 5000 else 3)
                 probe("key", 53)
                 time.sleep(1)
         digest(f"classify {name}")
@@ -367,6 +368,8 @@ def digest(name):
             shown += 1
     top = next((i for i, line in enumerate(lines) if line.startswith("Sort by top of stack")), None)
     for line in lines[top + 1:top + 13] if top else []:
+        if not line.strip():
+            break
         print(f"PROFILE | {name} | top of stack | {line.strip()[:170]}", flush=True)
 
 
