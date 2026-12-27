@@ -27,8 +27,40 @@ trouble with 2.7.0.
   longer histories were classified again on the main thread, twice per keypress. A stack sample shows it.
 - **Search** ([#211](https://github.com/chenkahana/Edison/pull/211)): one scan for a rare word in 2,500 entries went from
   about 30 ms, usually twice per key, to 7–14 ms, once.
-- **Capture thumbnail** ([#209](https://github.com/chenkahana/Edison/pull/209)): it no longer waits for the PNG. The saving
-  end to end is not measured on one Mac. Different jobs suggest 80–110 ms.
+
+### Captures
+
+Published 2.7.0 and 2.7.1 by turns on one Mac: 5120×2880 display, 1,000 entries, animations on, six captures of each kind
+per version, the first after each launch not counted. Medians, with the lowest and highest. A full-screen capture is timed
+from the keystroke, an area (800×500 pixels) from releasing the mouse. "Saved" is when `history.json` has the new item,
+and includes the 0.25 s Edison waits before writing. The stall is the longest time the main thread didn't answer, until
+one second after everything was done.
+
+| Milliseconds | 5K, 2.7.0 | 5K, 2.7.1 | Area, 2.7.0 | Area, 2.7.1 |
+|---|---|---|---|---|
+| Image first on screen | 500 (441–646) | 452 (310–509) | 67 (63–216) | 70 (56–157) |
+| Thumbnail landed | 789 (723–926) | 675 (590–757) | 351 (340–486) | 329 (313–428) |
+| PNG on disk | 366 (318–455) | 420 (338–492) | 51 (29–177) | 77 (51–155) |
+| Saved in history | 667 (603–767) | 701 (633–775) | 329 (322–466) | 352 (335–425) |
+| Longest stall | 127 (101–171) | 184 (151–231) | 21 (1–123) | 10 (1–65) |
+
+- [#209](https://github.com/chenkahana/Edison/pull/209) removed the wait: at 5K the image used to appear about 135 ms after
+  its PNG was on disk, and now appears at about the same moment. It does not reliably appear before the PNG: it did in two
+  of six 5K captures and two of six areas.
+- At 5K the thumbnail lands about 115 ms sooner, but the longest stall is about 57 ms longer. It comes before the image
+  appears; afterwards neither version stalls for more than 16 ms, saving included. The cause is not proven. A likely one
+  is that Core Animation now prepares the raw 5K image on the main thread (`CaptureCarrier.begin`).
+
+Copying an edited 5K capture (an arrow drawn on it), 2.6.0 against 2.7.1, six copies each. This is the freeze in
+[#199](https://github.com/chenkahana/Edison/issues/199), fixed by [#200](https://github.com/chenkahana/Edison/pull/200) in
+2.6.1, so 2.7.0 already had the fix.
+
+| Milliseconds | 2.6.0 | 2.7.1 |
+|---|---|---|
+| Longest stall | 259 (239–325) | 96 (71–119) |
+| Until the clipboard has the copy | 263 (242–327) | 103 (79–129) |
+
+The report measured 1.2–1.5 s on a macOS 27.3 virtual machine; this Mac didn't reproduce a freeze that long.
 
 ## Baseline
 
@@ -45,7 +77,7 @@ trouble with 2.7.0.
 | Longest main-thread stall while scrolling | not measured | about 32 ms | 2.6.3 |
 | Longest main-thread stall after a copy | 85 ms | 170 ms | 2.6.3 |
 
-About 400 ms of each capture is the landing animation.
+From the image first appearing to the thumbnail landing takes about 250–280 ms, which is mostly animation.
 
 Memory with full-screen captures, one idle minute after every image was read:
 
@@ -76,11 +108,12 @@ Separate steps, timed on their own:
 
 | | What | What it costs now | Expected win | Size | Proof |
 |---|---|---|---|---|---|
-| 1 | Build the Hub window before it is first opened | First opening takes 0.5–1.8 s, and the main thread is blocked for 0.4–1.0 s of it | First opening close to a later one, about 0.25–0.4 s | A day | First openings by turns on one Mac; memory after launch must not grow much |
-| 2 | Shorten the capture's landing animation | About 400 ms per capture | Whatever is cut from it | Under a day, a design decision | Capture to landed thumbnail |
-| 3 | Do less on the main thread after a copy | Stalls of up to 85 ms at 1,000 entries and 170 ms at 10,000; about 10% of the main thread during copies goes to picking the next item to analyse | Not estimated | A day | Longest stall over six copies |
-| 4 | Find out what is left of a keypress | 53–75 ms at 2,500 entries, of which the scan is 7–14 ms | Not known until profiled | A day to find out | Time per key |
-| 5 | Move the history to SQLite | The whole file is read at launch and rewritten after every change | At 10,000 entries: up to 0.1 s at launch, and 176 ms of background work per change | The big move: migration, recovery and backups | Launch, save time, and recovery tests |
+| 1 | Find and remove the longer stall in a 5K capture | 184 ms on the main thread, 57 ms more than 2.7.0 | Back to 127 ms or less, and the image on screen sooner | A day | The capture table above |
+| 2 | Build the Hub window before it is first opened | First opening takes 0.5–1.8 s, and the main thread is blocked for 0.4–1.0 s of it | First opening close to a later one, about 0.25–0.4 s | A day | First openings by turns on one Mac; memory after launch must not grow much |
+| 3 | Shorten the capture's landing animation | About 250–280 ms per capture | Whatever is cut from it | Under a day, a design decision | Capture to landed thumbnail |
+| 4 | Do less on the main thread after a copy | Stalls of up to 85 ms at 1,000 entries and 170 ms at 10,000; about 10% of the main thread during copies goes to picking the next item to analyse | Not estimated | A day | Longest stall over six copies |
+| 5 | Find out what is left of a keypress | 53–75 ms at 2,500 entries, of which the scan is 7–14 ms | Not known until profiled | A day to find out | Time per key |
+| 6 | Move the history to SQLite | The whole file is read at launch and rewritten after every change | At 10,000 entries: up to 0.1 s at launch, and 176 ms of background work per change | The big move: migration, recovery and backups | Launch, save time, and recovery tests |
 
 SQLite isn't needed for speed at the sizes Settings allows: saving already happens in the background, and search is fast
 without a full-text index. It becomes worth it if the history limit grows well past 2,500, or to make saves safer.
@@ -88,4 +121,4 @@ without a full-text index. It becomes worth it if the history limit grows well p
 ## Measuring again
 
 The tools are on the `perf/measure` branch, under `scripts/perf`. Every push there starts a job on a Mac, unless the commit
-message contains `[skip ci]`. `run.py` has the scenarios, and `versus` runs two builds by turns.
+message contains `[skip ci]`. `run.py` has the scenarios, `versus` runs two builds by turns, and `receipt` times captures on published builds.
