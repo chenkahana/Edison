@@ -11,6 +11,7 @@ concurrency:
 jobs:
   measure:
     # One Mac at a time, for at most 35 minutes. Edit the list to choose what the next push measures.
+    # A commit message with "skip ci" pushes without starting a job.
     strategy:
       fail-fast: false
       max-parallel: 1
