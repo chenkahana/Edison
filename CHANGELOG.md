@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.7.1 — unreleased
+## 2.7.1 — 2026-12-27
 
 - A capture's thumbnail appears right away, instead of waiting for the PNG to be written and read back.
 - Filtering a long history by kind, such as code, terminal or link, is fast again.
