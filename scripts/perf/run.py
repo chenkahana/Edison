@@ -114,12 +114,10 @@ def launch(posts=None, **options):
         load = [p for p in posts.intervals(value["t0"]) if p["name"] == "History Load"]
         if load:
             loaded = load[0]["end"]
-            # Edison is usable once the history is in and its main thread has caught up.
-            busy = [start + length / 1000 for start, length in value["main"].get("stalls", []) if start < loaded + 6]
             value["loadSignpost"] = load[0]["ms"]
             value["historyLoaded"] = round((loaded - value["t0"]) * 1000, 1)
-            value["ready"] = round((max([loaded] + busy) - value["t0"]) * 1000, 1)
-            value["blockedAfterLoad"] = round(sum(length for start, length in value["main"]["stalls"] if start + length / 1000 > loaded), 1)
+            # The main thread taking the history in: filtering, checking files, trimming.
+            value["blockedAfterLoad"] = round(sum(length for start, length in value["main"]["stalls"] if loaded - 0.05 < start + length / 1000 and start < loaded + 1), 1)
     return value
 
 

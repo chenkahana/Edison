@@ -15,7 +15,7 @@ jobs:
       fail-fast: true
       max-parallel: 1
       matrix:
-        part: [launch, stages]
+        part: [hub capture, memory profile]
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 35
@@ -48,6 +48,12 @@ jobs:
         with:
           path: ~/perf/histories
           key: perf-histories-1
+      - name: Build main with symbols, for the profile
+        if: contains(matrix.part, 'profile')
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          xcodebuild build -project Edison.xcodeproj -scheme Edison -destination platform=macOS -configuration Release \
+            -derivedDataPath "$RUNNER_TEMP/dd" -quiet CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
       - name: Time the separate steps
         if: matrix.part == 'stages'
         run: |
@@ -56,9 +62,17 @@ jobs:
           PERF_HISTORIES="$HOME/perf/histories" swift test -c release -Xswiftc -enable-testing --filter StageTimings 2>&1 | tee /tmp/stages.log | grep -E "^STAGE|error|failed|passed" || true
           mkdir -p "$HOME/perf/out" && cp /tmp/stages.log "$HOME/perf/out/"
           grep -q "^STAGE" /tmp/stages.log
-      - name: Measure
-        if: matrix.part != 'stages'
-        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3-${{ matrix.part }} ${{ matrix.part }}
+      - name: Hub and capture
+        if: matrix.part == 'hub capture'
+        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3 hub capture
+      - name: Memory after 100 captures
+        if: contains(matrix.part, 'memory')
+        run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.6.3 memory
+      - name: Profile
+        if: contains(matrix.part, 'profile')
+        run: |
+          python3 -u scripts/perf/run.py "$RUNNER_TEMP/dd/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/perf" main-symbols profile
+          ls -la "$HOME/perf/out/main-symbols"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

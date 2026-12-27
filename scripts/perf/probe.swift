@@ -115,10 +115,11 @@ case "launch": // launch APP [arguments…]: starts Edison and watches it for 8 
         opened.signal()
     }
     opened.wait()
+    let opening = ms(start)
     guard pid > 0 else { fail("Edison didn't start") }
     let watch = MainThreadWatch(pid)
     sleep(8)
-    out(["t0": start, "opened": ms(start), "pid": Int(pid), "main": watch.stop()])
+    out(["t0": start, "opened": opening, "pid": Int(pid), "main": watch.stop()])
 
 case "hub": // hub: opens the Hub with its shortcut, then closes it
     let pid = requirePID()
