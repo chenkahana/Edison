@@ -110,7 +110,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, self.hubWindow == nil else { return }
             self.makeHubWindow()
-            self.hubWindow?.contentView?.layoutSubtreeIfNeeded()
         }
     }
 
