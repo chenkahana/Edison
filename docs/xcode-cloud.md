@@ -52,3 +52,10 @@ literal `2.0`, so every version bump turned CI red for a reason that had nothing
 Xcode Cloud keeps its own copy of the workflow configuration in App Store Connect. Editing a setting there does not
 reach a build that is already queued, and a change saved while a build is running can be picked up late or not at
 all. Toggle the workflow off and on after a configuration change, then run one build and confirm it in TestFlight.
+
+## Release-token PRs wait for a human approval
+
+`release.yml` opens its own PRs with the release token, for example the one that dates the CHANGELOG section.
+GitHub starts those runs in `action_required` and they stay there until someone approves them, so the PR sits with
+no CI and looks stuck. Nothing is broken: open the run under **Actions**, approve it (**Approve and run**), and CI
+proceeds normally. Check for these after a release, because a dating PR that never runs never merges.
