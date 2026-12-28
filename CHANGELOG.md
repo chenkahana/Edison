@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.7.3 — unreleased
+## 2.7.3 — 2026-12-28
 
 - Fixes a defect introduced in 2.7.1: a 5K capture blocked the app longer than it did in 2.7.0.
 - After a 5K capture, the thumbnail and the history entry can land slightly later than in 2.7.1.
