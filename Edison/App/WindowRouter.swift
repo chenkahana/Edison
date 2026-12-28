@@ -426,7 +426,8 @@ final class WindowRouter {
     }
 
     private func isWindowPresented(_ window: NSWindow) -> Bool {
-        window.isVisible || window.occlusionState.contains(.visible) || window.isKeyWindow
+        // AppKit can call a window that was never on screen unoccluded, so occlusion alone doesn't count.
+        window.isVisible || window.isKeyWindow
     }
 }
 

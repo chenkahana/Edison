@@ -29,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appState.windowRouter = windowRouter
         windowRouter.setOpenHubAction { [weak self] in self?.makeHubWindow() }
         windowRouter.setOpenEditorAction { [weak self] in self?.makeEditorWindow() }
+        appState.onHistoryLoaded = { [weak self] in self?.prepareHubSoon() }
         showFirstRunIfNeeded()
         statusController = StatusBarController(
             actions: .init(
@@ -101,6 +102,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #else
         return nil
         #endif
+    }
+
+    /// Building the Hub blocks the main thread for up to a second, so it happens shortly after launch instead of the
+    /// first time the Hub is opened. It stays off screen.
+    private func prepareHubSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self, self.hubWindow == nil else { return }
+            self.makeHubWindow()
+            self.hubWindow?.contentView?.layoutSubtreeIfNeeded()
+        }
     }
 
     private func makeHubWindow() {

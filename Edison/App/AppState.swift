@@ -38,6 +38,7 @@ final class AppState: ObservableObject {
     @Published private(set) var isHistoryPaused = false
     /// Shown in the Hub until dismissed.
     @Published var historyLoadProblem: HistoryLoadProblem?
+    var onHistoryLoaded: (() -> Void)?
     @Published private(set) var failedShortcutActions: [ShortcutAction] = []
     @Published private(set) var launchAtLoginStatusDescription = "Unavailable"
     @Published private(set) var launchAtLoginErrorMessage: String?
@@ -395,6 +396,7 @@ final class AppState: ObservableObject {
                 if self.settingsStore.isHistoryPaused { self.setHistoryPaused(true) }
                 self.clipboardCoordinator.startMonitor()
                 self.intelligence.start()
+                self.onHistoryLoaded?()
             }
         }
 

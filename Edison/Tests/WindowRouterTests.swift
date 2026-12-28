@@ -62,6 +62,17 @@ struct WindowRouterTests {
                 "isHubPresented must be true after toggleHub on a closed hub")
     }
 
+    @MainActor
+    @Test("A Hub window made before it is first opened doesn't count as open")
+    func preparedHubWindowIsNotPresented() {
+        let router = makeRouter()
+        let window = HubPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        router.registerHubWindow(window)
+        #expect(!window.isVisible)
+        #expect(!router.isHubPresented)
+    }
+
     // MARK: - Test 2: toggleHub closes hub when window exists
 
     /// When hubRequestedVisible is true (hub was opened), a second toggleHub
