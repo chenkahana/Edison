@@ -44,10 +44,9 @@ one second after everything was done.
 | Saved in history | 667 (603–767) | 701 (633–775) | 329 (322–466) | 352 (335–425) |
 | Longest stall | 127 (101–171) | 184 (151–231) | 21 (1–123) | 10 (1–65) |
 
-- [#209](https://github.com/chenkahana/Edison/pull/209) removed the wait: at 5K the image used to appear about 135 ms after
-  its PNG was on disk, and now appears at about the same moment. It does not reliably appear before the PNG: it did in two
-  of six 5K captures and two of six areas.
-- At 5K the thumbnail lands about 115 ms sooner, but the longest stall is about 57 ms longer. It comes before the image
+- With [#209](https://github.com/chenkahana/Edison/pull/209) the thumbnail lands about 115 ms sooner at 5K, and the image
+  arrives at the same moment as the PNG rather than after it. An area takes about the same time as in 2.7.0.
+- The longest stall at 5K got about 57 ms longer. It comes before the image
   appears; afterwards neither version stalls for more than 16 ms, saving included. The cause is not proven. A likely one
   is that Core Animation now prepares the raw 5K image on the main thread (`CaptureCarrier.begin`).
 
