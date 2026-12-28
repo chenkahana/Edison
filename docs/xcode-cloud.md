@@ -59,3 +59,31 @@ all. Toggle the workflow off and on after a configuration change, then run one b
 GitHub starts those runs in `action_required` and they stay there until someone approves them, so the PR sits with
 no CI and looks stuck. Nothing is broken: open the run under **Actions**, approve it (**Approve and run**), and CI
 proceeds normally. Check for these after a release, because a dating PR that never runs never merges.
+
+## When the ad-hoc export fails (Boaz, December 2026)
+
+Boaz's iOS lane was built the same way and never produced a build. Its two attempts (build 11 on 30 November 2026
+and build 12 on 28 December 2026) both failed at the same step:
+
+| Step | Result |
+|---|---|
+| `xcodebuild archive` | succeeded |
+| Export archive for app-store distribution | succeeded |
+| Export archive for ad-hoc distribution | failed, `xcodebuild -exportArchive` exited 70 |
+| Export archive for development distribution | ran |
+| TestFlight Internal Testing post-action | did not run |
+
+What that ruled out:
+
+- **Not the Distribution Preparation setting.** The workflow's own configuration already had
+  `archive_config.distribution_type = testFlightInternalOnly`, and Xcode Cloud still exports app-store, ad-hoc and
+  development for every archive. Changing the setting does not remove the ad-hoc export.
+- **Not missing devices or certificates.** The team had three active iPhones and a Mac registered, and a
+  "Distribution Managed (Xcode Cloud)" certificate. The app-store export, which needs a distribution profile for
+  every target including the share and widget extensions, worked.
+- **Not the build number.** That fix had not been reached yet.
+
+The reason itself is only in the "Logs for Boaz-iOS archive" artifact (2.2 MB). The in-browser log viewer shows the
+command line and exit code 70 and nothing more, so that artifact has to be downloaded and read before the next
+attempt. The lane was left deactivated rather than failing on every merge; Boaz keeps shipping internal TestFlight
+builds through its GitHub lane.
