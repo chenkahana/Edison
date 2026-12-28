@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        part: [stall, mac script]
+        part: [firstopen]
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 35
@@ -88,11 +88,13 @@ jobs:
           done
           rm -rf "/Applications/Edison - Clipboard Manager.app"
           python3 -u scripts/perf/run.py "$HOME/perf/apps/2.7.1/Edison - Clipboard Manager.app" "$HOME/perf" receipt receipt
-      - name: The 5K stall in 2.7.0, 2.7.1 and the fix, by turns
-        if: matrix.part == 'stall'
+      - name: Local builds by turns
+        if: matrix.part == 'stall' || matrix.part == 'firstopen'
+        env:
+          BUILDS: ${{ matrix.part == 'stall' && '2.7.0=v2.7.0 2.7.1=v2.7.1 fix=origin/perf/capture-stall' || 'before=origin/main after=origin/perf/hub-prebuild' }}
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
-          for build in 2.7.0=v2.7.0 2.7.1=v2.7.1 fix=origin/perf/capture-stall; do
+          for build in $BUILDS; do
             git worktree add -q --detach "$RUNNER_TEMP/src-${build%=*}" "${build#*=}"
             (cd "$RUNNER_TEMP/src-${build%=*}" && git log --oneline -1 && xcodebuild build -project Edison.xcodeproj -scheme Edison \
               -destination platform=macOS -configuration Release -derivedDataPath "$RUNNER_TEMP/dd-${build%=*}" -quiet \
@@ -101,7 +103,7 @@ jobs:
             ditto "$RUNNER_TEMP/dd-${build%=*}/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/perf/apps/${build%=*}/Edison - Clipboard Manager.app"
           done
           rm -rf "/Applications/Edison - Clipboard Manager.app"
-          python3 -u scripts/perf/run.py "$HOME/perf/apps/2.7.0/Edison - Clipboard Manager.app" "$HOME/perf" stall stall
+          python3 -u scripts/perf/run.py "$(ls -d "$HOME"/perf/apps/*/*.app | head -1)" "$HOME/perf" local ${{ matrix.part }}
       - name: Try the script for a real Mac
         if: matrix.part == 'mac script'
         run: |

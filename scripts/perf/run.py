@@ -338,14 +338,42 @@ def stall():
         main_thread(path)
 
 
-def medians(names, expected):
+def firstopen():
+    """The first Hub opening after a launch, with and without the window built ahead, by turns on one Mac."""
+    versions = ("before", "after")
+    names = []
+    for count in (1000, 10000):
+        for turn in range(6):
+            for version in versions[turn % 2:] + versions[:turn % 2]:
+                use(version)
+                install(count)
+                launch()
+                quiet, before = probe("watch", 12), memory()[0]
+                first = probe("hub")
+                again = probe("hub")
+                row = {"MB before opening": before["MB"], "MB after opening": memory()[0]["MB"]}
+                for key, value in (("stall after launch", quiet), ("first", first), ("again", again)):
+                    if "error" in value:
+                        row = {"error": f"{key}: {value['error']}"}
+                        break
+                    row[f"{key}" if key.startswith("stall") else f"{key} stall"] = value["main"]["max"]
+                    if "visible" in value:
+                        row[f"{key} visible"] = value["visible"]
+                name = f"{version} open {count}"
+                note(name, row)
+                names += [name] if name not in names else []
+        check(count)
+    medians(names, 6, ("first visible", "first stall", "again visible", "again stall", "stall after launch", "MB before opening", "MB after opening"))
+
+
+def medians(names, expected, keys=("shown", "landed", "png", "saved", "stall", "stallAfterShown", "copied")):
     print("RECEIPT | medians (lowest-highest), ms")
     for name in names:
         values = [v for v in results.get(name, []) if "error" not in v]
         if len(values) != expected:
             note("problems", {"command": name, "error": f"{len(values)} of {expected} measurements worked"})
-        for key in ("shown", "landed", "png", "saved", "stall", "stallAfterShown", "copied"):
-            found = [v[key] for v in values if key in v]
+        for key in keys:
+            found = [v[key] for v in values if v.get(key) is not None]
             if found:
                 print(f"RECEIPT | {name} | {key} | {statistics.median(found):.0f} ({min(found):.0f}-{max(found):.0f}) | n={len(found)}", flush=True)
 
@@ -572,7 +600,7 @@ def main():
         probe("key", 53)
         time.sleep(4)
     for scenario in SCENARIOS:
-        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "receipt": receipt, "stall": stall, "script": script}[scenario]()
+        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "receipt": receipt, "stall": stall, "firstopen": firstopen, "script": script}[scenario]()
     quit_edison()
     if "problems" in results:
         sys.exit(f"FAILED: {len(results['problems'])} measurements didn't work, so this run doesn't count as clean")

@@ -297,6 +297,11 @@ case "idle": // idle SECONDS: processor time while nothing happens
     sleep(UInt32(args[1])!)
     out(["t0": start, "cpuPercent": ((cpuSeconds(pid) - cpu) / (now() - start) * 10_000).rounded() / 100])
 
+case "watch": // watch SECONDS: the longest main-thread stall while nothing is pressed
+    let watch = MainThreadWatch(requirePID())
+    sleep(UInt32(args[1])!)
+    out(["main": watch.stop()])
+
 case "key": press(CGKeyCode(args[1])!, args.count > 2 ? hyper : []); out([:])
 
 case "images": // images FOLDER COUNT: screenshot-like PNGs and their 200-pixel previews
