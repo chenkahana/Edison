@@ -71,7 +71,7 @@ struct CaptureFromMemoryTests {
         }
     }
 
-    @Test("The thumbnail appears before the PNG exists, then the capture is saved and copied once")
+    @Test("The thumbnail doesn't wait for the PNG, and the capture is saved and copied once")
     func thumbnailFirst() async throws {
         let recorder = Recorder()
         defer { cleanUp(recorder) }
@@ -150,6 +150,18 @@ struct CaptureFromMemoryTests {
         #expect(copy.width == 23)
         #expect(copy.height == 17)
         #expect(try pixels(copy) == pixels(area))
+    }
+
+    @Test("A capture is shown from a copy with the same pixels and size as its PNG")
+    func capturedCopy() async throws {
+        let source = try gradient()
+        let captured = await CapturedImage(copying: source, pointSize: CGSize(width: 30, height: 20))
+        #expect(captured.cgImage !== source)
+        #expect(captured.pointSize == CGSize(width: 30, height: 20))
+        #expect(try pixels(captured.cgImage) == pixels(source))
+        let data = try await captured.pngJob.data()
+        let png = try #require(ImageProcessing.decodedImage(from: data))
+        #expect(try pixels(png) == pixels(source))
     }
 
     private func pixels(_ image: CGImage) throws -> Data {

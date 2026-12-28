@@ -17,16 +17,22 @@ struct CapturedImage {
     let pointSize: CGSize
     let pngJob: ScreenshotPNGJob
 
-    /// `source` is what gets encoded, if `cgImage` is a copy of it for showing.
     init(
         _ cgImage: CGImage,
-        source: CGImage? = nil,
         pointSize: CGSize,
         encode: @escaping ScreenshotPNGJob.Encoder = { try $0.encode() }
     ) {
         self.cgImage = cgImage
         self.pointSize = pointSize
-        pngJob = ScreenshotPNGJob(input: .raster(source ?? cgImage, pointSize: pointSize), encode: encode)
+        pngJob = ScreenshotPNGJob(input: .raster(cgImage, pointSize: pointSize), encode: encode)
+    }
+
+    /// Encodes `source` and, at the same time, copies it for showing. Core Animation prepares an image that isn't in
+    /// plain memory on the main thread, which for a 5K display holds up the whole app.
+    init(copying source: CGImage, pointSize: CGSize) async {
+        self.pointSize = pointSize
+        pngJob = ScreenshotPNGJob(input: .raster(source, pointSize: pointSize), encode: { try $0.encode() })
+        cgImage = await Task.detached(priority: .userInitiated) { ImageProcessing.detachedCopy(of: source) }.value
     }
 }
 
@@ -259,8 +265,7 @@ final class CaptureEngine {
         guard let cropped = frame.cropping(to: pixelRect) else { return nil }
         let scale = CGFloat(frame.width) / max(displayFrame.width, 1)
         let pointSize = CGSize(width: CGFloat(cropped.width) / scale, height: CGFloat(cropped.height) / scale)
-        let copy = await Task.detached(priority: .userInitiated) { ImageProcessing.detachedCopy(of: cropped) }.value
-        return CapturedImage(copy, source: cropped, pointSize: pointSize)
+        return await CapturedImage(copying: cropped, pointSize: pointSize)
     }
 
     private static func displayFrame(of displayID: CGDirectDisplayID) -> CGRect? {
@@ -308,7 +313,7 @@ final class CaptureEngine {
                 continuation.resume(returning: image)
             }
         }
-        return CapturedImage(image, pointSize: pointSize)
+        return await CapturedImage(copying: image, pointSize: pointSize)
     }
 
 }
