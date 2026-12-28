@@ -159,8 +159,16 @@ struct CaptureFromMemoryTests {
         let copy = ImageProcessing.detachedCopy(of: source, displaySpace: p3)
         #expect(copy.colorSpace?.name == p3.name)
         #expect(copy.width == source.width && copy.height == source.height)
-        let furthest = zip(try pixels(copy), try pixels(source)).map { abs(Int($0) - Int($1)) }.max()
-        #expect(try #require(furthest) <= 2)
+        let before = [UInt8](try pixels(source)), after = [UInt8](try pixels(copy))
+        let differences = zip(before, after).map { abs(Int($0) - Int($1)) }
+        let furthest = try #require(differences.max())
+        let pixel = try #require(differences.firstIndex(of: furthest)) / 4
+        let stored = [UInt8](try #require(copy.dataProvider?.data) as Data)
+        let offset = pixel / copy.width * copy.bytesPerRow + pixel % copy.width * 4
+        #expect(furthest <= 2, """
+            Pixel \(pixel): RGBA \(before[pixel * 4..<pixel * 4 + 4]) came back as \(after[pixel * 4..<pixel * 4 + 4]), \
+            stored as BGRA \(stored[offset..<offset + 4]); \(differences.filter { $0 > 2 }.count) values differ by more than 2
+            """)
     }
 
     @Test("The thumbnail gets a picture of its own, and the session keeps the captured pixels")
