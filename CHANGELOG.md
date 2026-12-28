@@ -11,7 +11,8 @@
 
 ## 2.7.1 — 2026-12-27
 
-- A capture's thumbnail appears right away, instead of waiting for the PNG to be written and read back.
+- At 5K, a capture's thumbnail lands about 115 ms sooner and arrives with the PNG rather than after it.
+- Known defect, introduced in this version: a 5K capture blocks the app about 57 ms longer than in 2.7.0. We are fixing it.
 - Filtering a long history by kind, such as code, terminal or link, is fast again.
 - Typing in search on a long history no longer re-reads the text of every item on each key.
 
