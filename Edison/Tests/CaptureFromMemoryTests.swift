@@ -152,16 +152,37 @@ struct CaptureFromMemoryTests {
         #expect(try pixels(copy) == pixels(area))
     }
 
-    @Test("A capture is shown from a copy with the same pixels and size as its PNG")
-    func capturedCopy() async throws {
+    @Test("The copy for showing is in the display's colours and looks the same")
+    func copyForShowing() throws {
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
         let source = try gradient()
-        let captured = await CapturedImage(copying: source, pointSize: CGSize(width: 30, height: 20))
-        #expect(captured.cgImage !== source)
-        #expect(captured.pointSize == CGSize(width: 30, height: 20))
-        #expect(try pixels(captured.cgImage) == pixels(source))
-        let data = try await captured.pngJob.data()
-        let png = try #require(ImageProcessing.decodedImage(from: data))
-        #expect(try pixels(png) == pixels(source))
+        let copy = ImageProcessing.detachedCopy(of: source, displaySpace: p3)
+        #expect(copy.colorSpace?.name == p3.name)
+        #expect(copy.width == source.width && copy.height == source.height)
+        let furthest = zip(try pixels(copy), try pixels(source)).map { abs(Int($0) - Int($1)) }.max()
+        #expect(try #require(furthest) <= 2)
+    }
+
+    @Test("The thumbnail gets a picture of its own, and the session keeps the captured pixels")
+    func shownImage() async throws {
+        let recorder = Recorder()
+        defer { cleanUp(recorder) }
+        let coordinator = makeCoordinator(recorder)
+        let source = try gradient()
+        var shownSize: CGSize?
+        var keepsCapture = false
+        coordinator.showThumbnail = { session, _, _ in
+            shownSize = session.shownImage?.size
+            let decoded = session.decodedImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            keepsCapture = decoded?.colorSpace == source.colorSpace && decoded?.width == source.width
+        }
+
+        await coordinator.handleCaptureResult(
+            .captured(CapturedImage(source, pointSize: CGSize(width: 30, height: 20)), displayID: nil, rect: nil)
+        )
+
+        #expect(shownSize == CGSize(width: 30, height: 20))
+        #expect(keepsCapture)
     }
 
     private func pixels(_ image: CGImage) throws -> Data {
