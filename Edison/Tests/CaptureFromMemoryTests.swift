@@ -159,16 +159,22 @@ struct CaptureFromMemoryTests {
         let copy = ImageProcessing.detachedCopy(of: source, displaySpace: p3)
         #expect(copy.colorSpace?.name == p3.name)
         #expect(copy.width == source.width && copy.height == source.height)
-        let before = [UInt8](try pixels(source)), after = [UInt8](try pixels(copy))
-        let differences = zip(before, after).map { abs(Int($0) - Int($1)) }
-        let furthest = try #require(differences.max())
-        let pixel = try #require(differences.firstIndex(of: furthest)) / 4
+        // Checked as stored. Converting back to sRGB to compare would magnify the rounding of dark colours.
+        let before = [UInt8](try pixels(source))
         let stored = [UInt8](try #require(copy.dataProvider?.data) as Data)
-        let offset = pixel / copy.width * copy.bytesPerRow + pixel % copy.width * 4
-        #expect(furthest <= 2, """
-            Pixel \(pixel): RGBA \(before[pixel * 4..<pixel * 4 + 4]) came back as \(after[pixel * 4..<pixel * 4 + 4]), \
-            stored as BGRA \(stored[offset..<offset + 4]); \(differences.filter { $0 > 2 }.count) values differ by more than 2
-            """)
+        var checked = 0, furthest = 0.0
+        for pixel in 0..<copy.width * copy.height where before[pixel * 4 + 3] == 255 {
+            let rgb = before[pixel * 4..<pixel * 4 + 3].map { CGFloat($0) / 255 }
+            let exact = try #require(CGColor(srgbRed: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1)
+                .converted(to: p3, intent: .defaultIntent, options: nil)?.components)
+            let offset = pixel / copy.width * copy.bytesPerRow + pixel % copy.width * 4 // blue, green, red, alpha
+            for channel in 0..<3 {
+                furthest = max(furthest, abs(Double(exact[channel]) * 255 - Double(stored[offset + 2 - channel])))
+            }
+            checked += 1
+        }
+        #expect(checked >= copy.width * copy.height / 2)
+        #expect(furthest <= 1)
     }
 
     @Test("The thumbnail gets a picture of its own, and the session keeps the captured pixels")
