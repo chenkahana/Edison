@@ -312,8 +312,8 @@ def stall():
     """The 5K stall: 2.7.0, 2.7.1 and the fix, built the same way, by turns on one Mac. Then where the time goes."""
     animations_on()
     versions = ("2.7.0", "2.7.1", "fix")
-    for turn in range(3):
-        for version in versions[turn:] + versions[:turn]:
+    for turn in range(6):
+        for version in versions[turn % 3:] + versions[:turn % 3]:
             use(version)
             install(1000)
             launch()
@@ -323,8 +323,13 @@ def stall():
             for _ in range(2):
                 for kind in ("full", "area"):
                     note(f"{version} capture {kind}", probe("receipt", kind, DATA))
+                    if kind == "full":
+                        note(f"{version} memory, thumbnail up", memory()[0])
                     time.sleep(7)
-    medians([f"{version} capture {kind}" for version in versions for kind in ("full", "area")], 6)
+            note(f"{version} memory, thumbnail gone", memory()[0])
+    medians([f"{version} capture {kind}" for version in versions for kind in ("full", "area")], 12)
+    medians([f"{version} memory, thumbnail up" for version in versions], 12, ("MB", "peak MB"))
+    medians([f"{version} memory, thumbnail gone" for version in versions], 6, ("MB", "peak MB"))
     for version in versions:
         use(version)
         launch()
