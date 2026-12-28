@@ -46,9 +46,22 @@ one second after everything was done.
 
 - With [#209](https://github.com/chenkahana/Edison/pull/209) the thumbnail lands about 115 ms sooner at 5K, and the image
   arrives at the same moment as the PNG rather than after it. An area takes about the same time as in 2.7.0.
-- The longest stall at 5K got about 57 ms longer. It comes before the image
-  appears; afterwards neither version stalls for more than 16 ms, saving included. The cause is not proven. A likely one
-  is that Core Animation now prepares the raw 5K image on the main thread (`CaptureCarrier.begin`).
+- The longest stall at 5K got about 57 ms longer, a defect introduced in 2.7.1. It comes before the image appears;
+  afterwards neither version stalls for more than 16 ms, saving included.
+
+[#218](https://github.com/chenkahana/Edison/pull/218) fixes that defect. Core Animation was converting the whole 5K image to
+the display's colours on the main thread; the fix does it before, on a background thread. The three versions were built the
+same way and run by turns on one Mac, 12 captures of 5K each:
+
+| Milliseconds | 2.7.0 | 2.7.1 | #218 |
+|---|---|---|---|
+| Longest stall | 162 (122–246) | 208 (146–426) | 32 (6–146) |
+| Thumbnail landed | 865 (754–1166) | 652 (530–1122) | 736 (504–983) |
+| Saved in history | 704 (631–1070) | 674 (568–1167) | 792 (566–1003) |
+| Memory with the thumbnail up | 88 MB | 85 MB | 30 MB |
+
+It is not a faster capture: by median the thumbnail landed 84 ms later than in 2.7.1 and the save finished 118 ms later. Both
+are within the run's noise, so a small slowdown is neither shown nor ruled out.
 
 Copying an edited 5K capture (an arrow drawn on it), 2.6.0 against 2.7.1, six copies each. This is the freeze in
 [#199](https://github.com/chenkahana/Edison/issues/199), fixed by [#200](https://github.com/chenkahana/Edison/pull/200) in
@@ -107,7 +120,7 @@ Separate steps, timed on their own:
 
 | | What | What it costs now | Expected win | Size | Proof |
 |---|---|---|---|---|---|
-| 1 | Find and remove the longer stall in a 5K capture | 184 ms on the main thread, 57 ms more than 2.7.0 | Back to 127 ms or less, and the image on screen sooner | A day | The capture table above |
+| 1 | Prepare a 5K capture's picture off the main thread ([#218](https://github.com/chenkahana/Edison/pull/218), in review) | 208 ms on the main thread in 2.7.1 | Measured: 32 ms | Done | The table above |
 | 2 | Build the Hub window before it is first opened | First opening takes 0.5–1.8 s, and the main thread is blocked for 0.4–1.0 s of it | First opening close to a later one, about 0.25–0.4 s | A day | First openings by turns on one Mac; memory after launch must not grow much |
 | 3 | Shorten the capture's landing animation | About 250–280 ms per capture | Whatever is cut from it | Under a day, a design decision | Capture to landed thumbnail |
 | 4 | Do less on the main thread after a copy | Stalls of up to 85 ms at 1,000 entries and 170 ms at 10,000; about 10% of the main thread during copies goes to picking the next item to analyse | Not estimated | A day | Longest stall over six copies |
