@@ -9,24 +9,13 @@ on-device text model need a real Mac.
 
 ## Before and after 2.7.1
 
-2.7.0 and the fixes, built the same way and run by turns on one Mac, twice each. Medians per keypress. Reopening the Hub,
-which the fixes don't touch, took 270 and 247 ms, so the turns were even.
-
-| | 2.7.0 | Fixes |
-|---|---|---|
-| Last key of `type:code`, 2,500 text entries | 1.9 s | 0.11 s |
-| Typing a rare word, 2,500 entries | 87 ms | 53 ms |
-| Typing "invoice total", 2,500 entries | 101 ms | 75 ms |
-| Typing a rare word, 10,000 entries | 218 ms | 80 ms |
-| Typing "invoice total", 10,000 entries | 184 ms | 92 ms |
-
-One of the 16 typing attempts with the fixes never reached the search field and is left out. The test tool had similar
-trouble with 2.7.0.
+Numbers for a change are only quoted here once they are measured on the released build.
 
 - **Kinds of long histories** ([#210](https://github.com/chenkahana/Edison/pull/210)): only 2,000 kinds were remembered, so
-  longer histories were classified again on the main thread, twice per keypress. A stack sample shows it.
-- **Search** ([#211](https://github.com/chenkahana/Edison/pull/211)): one scan for a rare word in 2,500 entries went from
-  about 30 ms, usually twice per key, to 7–14 ms, once.
+  longer histories were classified again on the main thread, twice per keypress. Now every item's kind is kept. Not measured
+  on a released build yet.
+- **Search** ([#211](https://github.com/chenkahana/Edison/pull/211)): each key scans prepared text once, instead of the raw
+  text, usually twice. Not measured on a released build yet.
 
 ### Captures
 
@@ -49,19 +38,9 @@ one second after everything was done.
 - The longest stall at 5K got about 57 ms longer, a defect introduced in 2.7.1. It comes before the image appears;
   afterwards neither version stalls for more than 16 ms, saving included.
 
-[#218](https://github.com/chenkahana/Edison/pull/218) fixes that defect. Core Animation was converting the whole 5K image to
-the display's colours on the main thread; the fix does it before, on a background thread. The three versions were built the
-same way and run by turns on one Mac, 12 captures of 5K each:
-
-| Milliseconds | 2.7.0 | 2.7.1 | #218 |
-|---|---|---|---|
-| Longest stall | 162 (122–246) | 208 (146–426) | 32 (6–146) |
-| Thumbnail landed | 865 (754–1166) | 652 (530–1122) | 736 (504–983) |
-| Saved in history | 704 (631–1070) | 674 (568–1167) | 792 (566–1003) |
-| Memory with the thumbnail up | 88 MB | 85 MB | 30 MB |
-
-It is not a faster capture: by median the thumbnail landed 84 ms later than in 2.7.1 and the save finished 118 ms later. Both
-are within the run's noise, so a small slowdown is neither shown nor ruled out.
+[#218](https://github.com/chenkahana/Edison/pull/218), in 2.7.3, fixes that defect. Core Animation was converting the whole 5K
+image to the display's colours on the main thread; the fix does it before, on a background thread. The thumbnail and the
+history entry can land slightly later than in 2.7.1. How much each changed is not measured on the released build yet.
 
 Copying an edited 5K capture (an arrow drawn on it), 2.6.0 against 2.7.1, six copies each. This is the freeze in
 [#199](https://github.com/chenkahana/Edison/issues/199), fixed by [#200](https://github.com/chenkahana/Edison/pull/200) in
@@ -120,11 +99,11 @@ Separate steps, timed on their own:
 
 | | What | What it costs now | Expected win | Size | Proof |
 |---|---|---|---|---|---|
-| 1 | Prepare a 5K capture's picture off the main thread ([#218](https://github.com/chenkahana/Edison/pull/218), in review) | 208 ms on the main thread in 2.7.1 | Measured: 32 ms | Done | The table above |
+| 1 | Prepare a 5K capture's picture off the main thread ([#218](https://github.com/chenkahana/Edison/pull/218), merged) | 184 ms on the main thread in 2.7.1 | Not measured on the released build yet | Done | Captures on 2.7.0, 2.7.1 and 2.7.3 by turns |
 | 2 | Build the Hub window before it is first opened | First opening takes 0.5–1.8 s, and the main thread is blocked for 0.4–1.0 s of it | First opening close to a later one, about 0.25–0.4 s | A day | First openings by turns on one Mac; memory after launch must not grow much |
 | 3 | Shorten the capture's landing animation | About 250–280 ms per capture | Whatever is cut from it | Under a day, a design decision | Capture to landed thumbnail |
 | 4 | Do less on the main thread after a copy | Stalls of up to 85 ms at 1,000 entries and 170 ms at 10,000; about 10% of the main thread during copies goes to picking the next item to analyse | Not estimated | A day | Longest stall over six copies |
-| 5 | Find out what is left of a keypress | 53–75 ms at 2,500 entries, of which the scan is 7–14 ms | Not known until profiled | A day to find out | Time per key |
+| 5 | Find out what is left of a keypress | Not measured on a released build yet | Not known until profiled | A day to find out | Time per key |
 | 6 | Move the history to SQLite | The whole file is read at launch and rewritten after every change | At 10,000 entries: up to 0.1 s at launch, and 176 ms of background work per change | The big move: migration, recovery and backups | Launch, save time, and recovery tests |
 
 SQLite isn't needed for speed at the sizes Settings allows: saving already happens in the background, and search is fast
