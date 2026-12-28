@@ -448,6 +448,33 @@ def receipt():
             + ["2.6.0 edited copy", "2.7.1 edited copy"], 6)
 
 
+def released():
+    """Published 2.7.0, 2.7.1 and 2.7.3 by turns on one Mac: 5K captures, then copying an edited one."""
+    animations_on()
+    versions = ("2.7.0", "2.7.1", "2.7.3")
+    for version in versions:
+        found = sh("defaults", "read", f"{WORK}/apps/{version}/{NAME}.app/Contents/Info.plist", "CFBundleShortVersionString").stdout.strip()
+        if found != version:
+            sys.exit(f"FAILED: the app for {version} says it is {found}")
+    for turn in range(6):
+        for version in versions[turn % 3:] + versions[:turn % 3]:
+            use(version)
+            install(1000)
+            launch()
+            probe("receipt", "full", DATA, optional=True)  # the first one after a launch is slower, so it isn't counted
+            probe("allow")
+            time.sleep(8)
+            for _ in range(4):
+                note(f"{version} round {turn + 1}", {})
+                note(f"{version} capture full", probe("receipt", "full", DATA))
+                time.sleep(7)
+            probe("capture", "full")
+            time.sleep(7)
+            note(f"{version} edited copy", probe("editcopy"))
+    medians([f"{version} capture full" for version in versions], 24)
+    medians([f"{version} edited copy" for version in versions], 6)
+
+
 def versus():
     """One short turn of everything the fixes touch, and Hub openings, which they don't: those show how even the turns are.
     Run it for the old and the new build by turns on one Mac."""
@@ -636,7 +663,7 @@ def main():
         probe("key", 53)
         time.sleep(4)
     for scenario in SCENARIOS:
-        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "receipt": receipt, "stall": stall, "firstopen": firstopen, "reopen": reopen, "script": script}[scenario]()
+        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "receipt": receipt, "released": released, "stall": stall, "firstopen": firstopen, "reopen": reopen, "script": script}[scenario]()
     quit_edison()
     if "problems" in results:
         sys.exit(f"FAILED: {len(results['problems'])} measurements didn't work, so this run doesn't count as clean")
