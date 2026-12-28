@@ -32,7 +32,7 @@ never stored, so they are never analysed either. Turn it off in Settings › Int
 ## What Edison does not store
 
 - Items that password managers and other apps mark as concealed or transient on the pasteboard.
-- Anything you copy while clipboard history is paused (menu bar › Pause Clipboard History).
+- Anything you copy while clipboard history is paused (menu bar › Pause Clipboard History). See [#169](https://github.com/chenkahana/Edison/issues/169) for a known edge case where an item copied right after pausing can still be recorded.
 - Copies of file contents: for a copied file, Edison stores only its location and a bookmark, which macOS needs to let
   Edison read the file again after a restart.
 
@@ -58,7 +58,7 @@ GitHub sees your IP address, as for any visit. To turn automatic checks off, cho
 
 ## Your control
 
-- Delete any item from the Hub (⌘⌫), or clear your history in Settings; deleting an item removes its files.
+- Delete any item from the Hub (⌘⌫), or clear your history in Settings; deleting an item removes its files (see [#170](https://github.com/chenkahana/Edison/issues/170) for a known edge case if you quit right after deleting an image).
 - Set how many items to keep in Settings › Clipboard.
 - Removing Edison and its container removes everything it stored.
 

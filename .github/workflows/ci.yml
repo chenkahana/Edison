@@ -106,8 +106,14 @@ jobs:
           PYPLIST
           # The App Store build must not contain Sparkle: App Store Connect rejects its unsandboxed helpers.
           test ! -e "$RUNNER_TEMP/Edison.xcarchive/Products/Applications/Edison - Clipboard Manager.app/Contents/Frameworks/Sparkle.framework"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$RUNNER_TEMP/Edison.xcarchive/Info.plist")" = "2.0"
-          test "$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleVersion' "$RUNNER_TEMP/Edison.xcarchive/Info.plist")" = "4"
+          # Compare the archive against the project's own settings, so bumping the version never breaks this check.
+          settings=$(xcodebuild -project Edison.xcodeproj -scheme "Edison" -showBuildSettings 2>/dev/null)
+          expected_version=$(printf '%s\n' "$settings" | awk -F' = ' '/^ *MARKETING_VERSION = /{print $2; exit}')
+          expected_build=$(printf '%s\n' "$settings" | awk -F' = ' '/^ *CURRENT_PROJECT_VERSION = /{print $2; exit}')
+          test -n "$expected_version"
+          test -n "$expected_build"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleShortVersionString' "$RUNNER_TEMP/Edison.xcarchive/Info.plist")" = "$expected_version"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:CFBundleVersion' "$RUNNER_TEMP/Edison.xcarchive/Info.plist")" = "$expected_build"
 
       - name: Build the DMG variant (with Sparkle)
         run: |

@@ -1,9 +1,14 @@
 # Changelog
 
-## 2.7.1 — unreleased
+## 2.7.2 — 2026-12-27
+
+- Keeps the app's version in step with the latest release.
+
+## 2.7.1 — 2026-12-27
 
 - A capture's thumbnail appears right away, instead of waiting for the PNG to be written and read back.
 - Filtering a long history by kind, such as code, terminal or link, is fast again.
+- Typing in search on a long history no longer re-reads the text of every item on each key.
 
 ## 2.7.0 — 2026-12-27
 
@@ -38,7 +43,7 @@
 ### App
 - Opening a second copy of Edison shows the one that's already running.
 
-## 2.5.0 — unreleased
+## 2.5.0 — 2026-12-23
 
 ### Capture
 - A screenshot now travels from where you captured it to its thumbnail, and from there into the editor. With Reduce Motion on, it fades instead.
