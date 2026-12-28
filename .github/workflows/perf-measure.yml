@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        part: [stall, firstopen]
+        part: [reopen]
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 35
@@ -89,9 +89,9 @@ jobs:
           rm -rf "/Applications/Edison - Clipboard Manager.app"
           python3 -u scripts/perf/run.py "$HOME/perf/apps/2.7.1/Edison - Clipboard Manager.app" "$HOME/perf" receipt receipt
       - name: Local builds by turns
-        if: matrix.part == 'stall' || matrix.part == 'firstopen'
+        if: matrix.part == 'stall' || matrix.part == 'firstopen' || matrix.part == 'reopen'
         env:
-          BUILDS: ${{ matrix.part == 'stall' && '2.7.0=v2.7.0 2.7.1=v2.7.1 fix=origin/perf/capture-stall' || 'before=origin/main after=origin/perf/hub-prebuild' }}
+          BUILDS: ${{ matrix.part == 'stall' && '2.7.0=v2.7.0 2.7.1=v2.7.1 fix=origin/perf/capture-stall' || matrix.part == 'reopen' && 'demand=origin/main early=origin/perf/hub-prebuild lite=origin/perf/hub-prebuild-lite' || 'before=origin/main after=origin/perf/hub-prebuild' }}
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           for build in $BUILDS; do

@@ -371,6 +371,37 @@ def firstopen():
     medians(names, 6, ("first visible", "first stall", "again visible", "again stall", "stall after launch", "MB before opening", "MB after opening"))
 
 
+def reopen():
+    """Five Hub openings after each launch, with the window built on demand, built early, and built early without layout."""
+    versions = ("demand", "early", "lite")
+    for turn in range(6):
+        for version in versions[turn % 3:] + versions[:turn % 3]:
+            use(version)
+            install(1000)
+            started = launch()
+            row = {"launch stall": started["main"]["max"]} if "main" in started else {"error": f"launch: {started}"}
+            for index in range(1, 6):
+                value = probe("hub")
+                if "error" in value:
+                    row = {"error": f"opening {index}: {value['error']}"}
+                    break
+                row[f"visible {index}"], row[f"stall {index}"] = value["visible"], value["main"]["max"]
+            note(f"{version} reopen", row)
+    medians([f"{version} reopen" for version in versions], 6,
+            ["launch stall"] + [f"{kind} {index}" for kind in ("visible", "stall") for index in range(1, 6)])
+    for version in versions:
+        use(version)
+        launch()
+        probe("hub")
+        path = f"{OUT}/sample-{version}.txt"
+        watcher = subprocess.Popen(["sudo", "sample", NAME, "14", "1", "-mayDie", "-file", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(2)
+        for _ in range(3):
+            note(f"{version} while sampled", probe("hub"))
+        watcher.wait()
+        main_thread(path)
+
+
 def medians(names, expected, keys=("shown", "landed", "png", "saved", "stall", "stallAfterShown", "copied")):
     print("RECEIPT | medians (lowest-highest), ms")
     for name in names:
@@ -605,7 +636,7 @@ def main():
         probe("key", 53)
         time.sleep(4)
     for scenario in SCENARIOS:
-        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "receipt": receipt, "stall": stall, "firstopen": firstopen, "script": script}[scenario]()
+        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "receipt": receipt, "stall": stall, "firstopen": firstopen, "reopen": reopen, "script": script}[scenario]()
     quit_edison()
     if "problems" in results:
         sys.exit(f"FAILED: {len(results['problems'])} measurements didn't work, so this run doesn't count as clean")
