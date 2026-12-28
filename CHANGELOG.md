@@ -43,7 +43,7 @@
 ### App
 - Opening a second copy of Edison shows the one that's already running.
 
-## 2.5.0 — unreleased
+## 2.5.0 — 2026-12-23
 
 ### Capture
 - A screenshot now travels from where you captured it to its thumbnail, and from there into the editor. With Reduce Motion on, it fades instead.
