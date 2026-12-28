@@ -727,6 +727,8 @@ final class ScreenshotSession: ObservableObject, Identifiable {
     /// The capture, already decoded: decoding a 5K PNG on the main thread takes about half a second. Weak, so the
     /// pixels go when nothing shows them.
     weak var decodedImage: NSImage?
+    /// The same picture in the display's colours, for the thumbnail and its landing. Never edited or saved.
+    weak var shownImage: NSImage?
     private(set) lazy var baseImage: NSImage? = decodedImage ?? NSImage(data: draft.baseImageData)
     private(set) lazy var baseCGImage: CGImage? = baseImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
     private(set) lazy var canvasSize: CGSize = baseImage?.size ?? .zero

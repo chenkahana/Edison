@@ -52,9 +52,10 @@ enum ImageProcessing {
 
     /// The same pixels in memory of their own. A cropped image keeps the whole image it came from alive, which for a
     /// small area of a 5K display is about 60 MB. Returns the image itself if a copy could change its colours.
-    nonisolated static func detachedCopy(of image: CGImage) -> CGImage {
-        guard image.bitsPerComponent == 8,
-              let colorSpace = image.colorSpace, colorSpace.model == .rgb,
+    /// With `displaySpace`, the copy is for showing only and is converted to that display's colours.
+    nonisolated static func detachedCopy(of image: CGImage, displaySpace: CGColorSpace? = nil) -> CGImage {
+        guard let colorSpace = displaySpace ?? (image.bitsPerComponent == 8 ? image.colorSpace : nil),
+              colorSpace.model == .rgb,
               let context = CGContext(
                 data: nil,
                 width: image.width,

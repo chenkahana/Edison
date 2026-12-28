@@ -61,8 +61,7 @@ final class CaptureThumbnail {
         view.isHeld = true
         view.onOpen = { [weak self] in
             self?.close()
-            // The editor takes the decoded image over from this thumbnail.
-            withExtendedLifetime(image) { onOpen() }
+            onOpen()
         }
         view.onSwipeAway = { [weak self] in self?.slideOutAndClose() }
         view.onSwipeWhileHeld = { [weak self] in self?.takeOverHeld() }

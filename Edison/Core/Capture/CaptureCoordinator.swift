@@ -272,6 +272,9 @@ final class CaptureCoordinator: ObservableObject {
         // Kept until the thumbnail or the editor holds it.
         session.decodedImage = image
         defer { withExtendedLifetime(image) {} }
+        let shown = settings.capture.openEditorAfterCapture ? nil : await Self.forShowing(image, on: draft.captureDisplayID)
+        session.shownImage = shown
+        defer { withExtendedLifetime(shown) {} }
 
         guard keepUnsavedEdits() else {
             if let prepared = await saving.value {
@@ -299,6 +302,17 @@ final class CaptureCoordinator: ObservableObject {
         windowRouter?.yieldFocusIfIdle()
         showThumbnailWithCarrier(session, displayID: draft.captureDisplayID, selection: draft.captureRect)
         commitScreenshotSession(session, copyToClipboard: copies, prepared: await saving.value, newItemID: itemID)
+    }
+
+    /// Core Animation converts an image in other colours than the display's on the main thread, which for a 5K capture
+    /// holds up the whole app. This does it before, off the main thread.
+    private static func forShowing(_ image: NSImage?, on displayID: CGDirectDisplayID?) async -> NSImage? {
+        guard let image, let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let space = (screen(for: displayID) ?? NSScreen.main)?.colorSpace?.cgColorSpace else { return image }
+        let converted = await Task.detached(priority: .userInitiated) {
+            ImageProcessing.detachedCopy(of: pixels, displaySpace: space)
+        }.value
+        return NSImage(cgImage: converted, size: image.size)
     }
 
     func openEditor(for requestedSession: ScreenshotSession, from source: CarrierSource = .none) {
@@ -382,7 +396,7 @@ final class CaptureCoordinator: ObservableObject {
         // An editor opened while this capture was being taken may still be waiting for its own landing.
         interruptCarrier()
         let screen = Self.screen(for: displayID)
-        let image = session.decodedImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        let image = session.shownImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
         // Not `canvasSize`, which would keep the pixels for as long as the session.
         let thumbnail = session.decodedImage.flatMap { CaptureThumbnail.frame(imageSize: $0.size, on: screen) }
         let displayFrame = screen?.frame
