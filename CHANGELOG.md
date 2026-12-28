@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.7.2 — unreleased
+## 2.7.2 — 2026-12-27
 
 - Keeps the app's version in step with the latest release.
 
