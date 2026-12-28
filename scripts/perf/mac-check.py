@@ -15,6 +15,7 @@ NAME = "Edison - Clipboard Manager"
 BUNDLE = "com.chenkahana.Edison"
 WORK = tempfile.mkdtemp(prefix="edison-check-")
 report = []
+failures = []
 
 
 def sh(*command, **options):
@@ -32,6 +33,12 @@ def result(line):
 
 def pid():
     return sh("pgrep", "-x", NAME).split("\n")[0]
+
+
+def failed(line):
+    """No data is a failed check, never a good result."""
+    failures.append(line)
+    result("FAILED: " + line)
 
 
 def debug(line):
@@ -79,7 +86,7 @@ def launch_check(app, log):
         time.sleep(0.5)
         loaded = next((at for at, e in log.events(start) if e.get("signpostName") == "History Load" and e.get("signpostType") == "end"), None)
     if loaded is None:
-        return result("Launch: Edison opened, but its log didn't show the history loading")
+        return failed("Launch: Edison opened, but its log didn't show the history loading")
     result(f"Launch: history ready after {loaded - start:.2f} s, {minutes:.0f} min after the restart")
     time.sleep(5)
 
@@ -117,7 +124,7 @@ def scroll_check():
         time.sleep(0.2)
     time.sleep(1)
     if recorder.poll() is not None:
-        return result("Scrolling: Instruments couldn't record: " + open(notes).read().strip()[-200:])
+        return failed("Scrolling: Instruments couldn't record: " + open(notes).read().strip()[-200:])
     say("Open the Hub and scroll now…")
     chime()
     before = cpu_seconds()
@@ -135,11 +142,11 @@ def scroll_check():
         except subprocess.TimeoutExpired:
             recorder.kill()
         debug(open(notes).read())
-        return result("Scrolling: Instruments didn't finish saving, so late frames weren't counted")
+        return failed("Scrolling: Instruments didn't finish saving, so late frames weren't counted")
     schemas = re.findall(r'schema="([^"]*)"', sh("xcrun", "xctrace", "export", "--input", trace, "--toc"))
     table = next((name for name in ("hitches-summary", "hitches") if name in schemas), None)
     if not table:
-        return result("Scrolling: no dropped-frame table in the recording")
+        return failed("Scrolling: no dropped-frame table in the recording")
     rows = table_rows(trace, table)
     debug(f"{table}: {len(rows)} rows {rows[:3]}")
     if "--debug" in sys.argv:
@@ -148,7 +155,7 @@ def scroll_check():
             debug(f"{name}: {len(sample)} rows {sample[:2]}")
     # No late frames only means something if any frames were recorded.
     if not rows and not table_rows(trace, "display-surface-swap"):
-        return result("Scrolling: Instruments recorded no frames, so late frames weren't counted")
+        return failed("Scrolling: Instruments recorded no frames, so late frames weren't counted")
     late, elsewhere = [], 0
     for row in rows:
         length = next((raw for name, (raw, _) in row.items() if name and "duration" in name and raw), None)
@@ -185,6 +192,8 @@ def model_check(log):
             stages.setdefault(found[1], []).append(float(found[2].replace(",", "")))
     debug(f"stages {stages}; messages {[e.get('eventMessage') for _, e in log.events(start)][:12]}")
     times = stages.get("textModel")
+    if not stages:
+        return failed("Text model: Edison logged nothing about the five copies")
     result(f"Text model: {len(times)} texts, median {statistics.median(times):.0f} ms, slowest {max(times):.0f} ms" if times
            else "Text model: it didn't run (Apple Intelligence off, Low Power Mode, or Smart features off in Edison)")
     result(f"Edison used {cpu_seconds() - before:.1f} s of CPU for the five copies")
@@ -206,11 +215,13 @@ def main():
                 else:
                     check()
             except Exception as error:  # one failed check mustn't lose the others
-                result(f"{name}: failed, {type(error).__name__}: {str(error)[:200]}")
+                failed(f"{name}: {type(error).__name__}: {str(error)[:200]}")
     finally:
         log.process.terminate()
         shutil.rmtree(WORK, ignore_errors=True)
         say("\n--- Copy from here ---\n" + "\n".join(report) + "\n--- to here ---")
+    if failures:
+        sys.exit(f"{len(failures)} of 3 checks FAILED and measured nothing.")
 
 
 main()

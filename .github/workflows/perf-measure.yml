@@ -16,7 +16,7 @@ jobs:
       fail-fast: false
       max-parallel: 1
       matrix:
-        part: [receipt, mac script]
+        part: [stall, mac script]
     name: ${{ matrix.part }}
     runs-on: macos-15
     timeout-minutes: 35
@@ -30,7 +30,7 @@ jobs:
           fetch-depth: 0
       - name: Set up this runner
         env:
-          DISPLAY_PIXELS: ${{ matrix.part == 'receipt' && '5120 2880' || '2880 1800' }}
+          DISPLAY_PIXELS: ${{ (matrix.part == 'receipt' || matrix.part == 'stall') && '5120 2880' || '2880 1800' }}
         run: bash scripts/perf/setup.sh "$HOME/perf"
       - name: Get the published app
         run: |
@@ -88,6 +88,20 @@ jobs:
           done
           rm -rf "/Applications/Edison - Clipboard Manager.app"
           python3 -u scripts/perf/run.py "$HOME/perf/apps/2.7.1/Edison - Clipboard Manager.app" "$HOME/perf" receipt receipt
+      - name: The 5K stall in 2.7.0, 2.7.1 and the fix, by turns
+        if: matrix.part == 'stall'
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
+          for build in 2.7.0=v2.7.0 2.7.1=v2.7.1 fix=origin/perf/capture-stall; do
+            git worktree add -q --detach "$RUNNER_TEMP/src-${build%=*}" "${build#*=}"
+            (cd "$RUNNER_TEMP/src-${build%=*}" && git log --oneline -1 && xcodebuild build -project Edison.xcodeproj -scheme Edison \
+              -destination platform=macOS -configuration Release -derivedDataPath "$RUNNER_TEMP/dd-${build%=*}" -quiet \
+              CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=)
+            mkdir -p "$HOME/perf/apps/${build%=*}"
+            ditto "$RUNNER_TEMP/dd-${build%=*}/Build/Products/Release/Edison - Clipboard Manager.app" "$HOME/perf/apps/${build%=*}/Edison - Clipboard Manager.app"
+          done
+          rm -rf "/Applications/Edison - Clipboard Manager.app"
+          python3 -u scripts/perf/run.py "$HOME/perf/apps/2.7.0/Edison - Clipboard Manager.app" "$HOME/perf" stall stall
       - name: Try the script for a real Mac
         if: matrix.part == 'mac script'
         run: |

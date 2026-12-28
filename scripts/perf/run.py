@@ -276,6 +276,78 @@ def use(version):
     global APP
     quit_edison()
     APP = os.path.join(WORK, "apps", version, NAME + ".app")
+    # macOS ties the permission to the first build that uses it. Local builds have no signature in common, so grant it again.
+    for service in ("ScreenCapture", "Accessibility", "PostEvent"):
+        sh("sudo", "sqlite3", "/Library/Application Support/com.apple.TCC/TCC.db",
+           "insert or replace into access(service,client,client_type,auth_value,auth_reason,auth_version,flags,indirect_object_identifier) "
+           f"values('kTCCService{service}','com.chenkahana.Edison',0,2,4,1,0,'UNUSED')", check=True)
+    sh("sudo", "pkill", "-x", "tccd")
+
+
+def main_thread(path):
+    """Everything the main thread was doing, without the waiting."""
+    inside, seen, idle = False, 0, None
+    for line in open(path, errors="replace"):
+        thread = re.match(r"\s+\d+ Thread_", line)
+        if thread:
+            if seen:
+                break
+            inside, seen = True, 1
+            continue
+        found = re.match(r"([\s+!:|]*)(\d+) (.*)", line)
+        if not inside or not found:
+            continue
+        depth = len(found[1])
+        if idle is not None and depth > idle:
+            continue
+        idle = depth if re.search("mach_msg|__CFRunLoopServiceMachPort", found[3]) else None
+        if idle is None and int(found[2]) >= 12:
+            seen += 1
+            print(f"STACK | {os.path.basename(path)} | {int(found[2]):5} | {' ' * (depth // 2)}{found[3][:150]}")
+    if seen < 5:
+        note("problems", {"command": "sample", "error": f"no main thread stacks in {path}"})
+
+
+def stall():
+    """The 5K stall: 2.7.0, 2.7.1 and the fix, built the same way, by turns on one Mac. Then where the time goes."""
+    animations_on()
+    versions = ("2.7.0", "2.7.1", "fix")
+    for turn in range(3):
+        for version in versions[turn:] + versions[:turn]:
+            use(version)
+            install(1000)
+            launch()
+            probe("receipt", "full", DATA, optional=True)
+            probe("allow")
+            time.sleep(8)
+            for _ in range(2):
+                for kind in ("full", "area"):
+                    note(f"{version} capture {kind}", probe("receipt", kind, DATA))
+                    time.sleep(7)
+    medians([f"{version} capture {kind}" for version in versions for kind in ("full", "area")], 6)
+    for version in versions:
+        use(version)
+        launch()
+        probe("receipt", "full", DATA, optional=True)
+        time.sleep(8)
+        path = f"{OUT}/sample-{version}.txt"
+        watcher = subprocess.Popen(["sudo", "sample", NAME, "8", "1", "-mayDie", "-file", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(3)
+        note(f"{version} while sampled", probe("receipt", "full", DATA))
+        watcher.wait()
+        main_thread(path)
+
+
+def medians(names, expected):
+    print("RECEIPT | medians (lowest-highest), ms")
+    for name in names:
+        values = [v for v in results.get(name, []) if "error" not in v]
+        if len(values) != expected:
+            note("problems", {"command": name, "error": f"{len(values)} of {expected} measurements worked"})
+        for key in ("shown", "landed", "png", "saved", "stall", "stallAfterShown", "copied"):
+            found = [v[key] for v in values if key in v]
+            if found:
+                print(f"RECEIPT | {name} | {key} | {statistics.median(found):.0f} ({min(found):.0f}-{max(found):.0f}) | n={len(found)}", flush=True)
 
 
 def receipt():
@@ -308,12 +380,8 @@ def receipt():
 
     turns("2.7.0", "2.7.1", captures)
     turns("2.6.0", "2.7.1", edits)
-    print("RECEIPT | medians (lowest-highest), ms")
-    for name, values in sorted(results.items()):
-        for key in ("shown", "landed", "png", "saved", "stall", "stallAfterShown", "copied"):
-            found = [v[key] for v in values if isinstance(v, dict) and key in v]
-            if found and (" capture " in name or "edited" in name):
-                print(f"RECEIPT | {name} | {key} | {statistics.median(found):.0f} ({min(found):.0f}-{max(found):.0f}) | n={len(found)}", flush=True)
+    medians([f"{version} capture {kind}" for version in ("2.7.0", "2.7.1") for kind in ("full", "area")]
+            + ["2.6.0 edited copy", "2.7.1 edited copy"], 6)
 
 
 def versus():
@@ -431,6 +499,8 @@ def script():
         time.sleep(0.5)
     person.kill()
     print(open(path).read(), flush=True)
+    if person.wait() != 0:
+        note("problems", {"command": "mac-check.py", "error": f"exit {person.returncode}"})
 
 
 def profile():
@@ -502,8 +572,10 @@ def main():
         probe("key", 53)
         time.sleep(4)
     for scenario in SCENARIOS:
-        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "receipt": receipt, "script": script}[scenario]()
+        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "receipt": receipt, "stall": stall, "script": script}[scenario]()
     quit_edison()
+    if "problems" in results:
+        sys.exit(f"FAILED: {len(results['problems'])} measurements didn't work, so this run doesn't count as clean")
 
 
 main()

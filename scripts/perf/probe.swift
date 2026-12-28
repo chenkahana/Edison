@@ -82,7 +82,7 @@ final class MainThreadWatch: @unchecked Sendable {
         stopped = true
         done.wait()
         let answers = samples.filter(\.ok).map(\.ms).sorted()
-        guard !answers.isEmpty else { return ["samples": 0] }
+        guard !answers.isEmpty else { fail("the main thread never answered, so nothing was measured") }
         func p(_ q: Double) -> Double { answers[min(answers.count - 1, Int(Double(answers.count) * q))] }
         return ["samples": answers.count, "p50": p(0.5), "p95": p(0.95), "p99": p(0.99), "max": answers.last!,
                 "over17": answers.filter { $0 > 17 }.count, "over50": answers.filter { $0 > 50 }.count,
@@ -93,7 +93,10 @@ final class MainThreadWatch: @unchecked Sendable {
 }
 extension MainThreadWatch {
     /// The longest time the main thread took to answer, counting only what falls between two moments.
+    /// No answers in that time means nothing was measured, which must not look like a main thread that was never busy.
     func longest(from: Double, to: Double) -> Double {
+        let answers = samples.filter { $0.ok && $0.start + $0.ms / 1000 > from && $0.start < to }.count
+        guard answers >= 20 else { fail("only \(answers) answers from the main thread, so its stalls weren't measured") }
         let lengths = samples.filter(\.ok).map { min($0.start + $0.ms / 1000, to) - max($0.start, from) }
         return (max(lengths.max() ?? 0, 0) * 10_000).rounded() / 10
     }
