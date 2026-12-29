@@ -91,7 +91,7 @@ jobs:
       - name: Local builds by turns
         if: matrix.part == 'stall' || matrix.part == 'firstopen' || matrix.part == 'reopen'
         env:
-          BUILDS: ${{ matrix.part == 'stall' && '2.7.0=v2.7.0 2.7.1=v2.7.1 fix=origin/perf/capture-stall' || matrix.part == 'reopen' && 'demand=origin/main early=origin/perf/hub-prebuild lite=origin/perf/hub-prebuild-lite' || 'before=origin/main after=origin/perf/hub-prebuild' }}
+          BUILDS: ${{ matrix.part == 'stall' && '2.7.0=v2.7.0 2.7.1=v2.7.1 fix=origin/perf/capture-stall' || matrix.part == 'reopen' && 'demand=origin/main early=origin/perf/hub-prebuild-lite focus=origin/perf/hub-prebuild' || 'before=origin/main after=origin/perf/hub-prebuild' }}
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)"
           for build in $BUILDS; do

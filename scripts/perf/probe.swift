@@ -190,9 +190,12 @@ case "hub": // hub: opens the Hub with its shortcut, then closes it
     guard first > 0 else { fail("the Hub didn't open") }
     usleep(500_000)
     let main = watch.stop()
+    var focused: AnyObject?, role: AnyObject?
+    AXUIElementCopyAttributeValue(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute as CFString, &focused)
+    if let focused { AXUIElementCopyAttributeValue(focused as! AXUIElement, kAXRoleAttribute as CFString, &role) }
     if args.contains("shot") { sleep(1); try? Process.run(URL(fileURLWithPath: "/usr/sbin/screencapture"), arguments: ["-x", args.last!]).waitUntilExit() }
     if !args.contains("keep") { press(53); sleep(1) }
-    out(["t0": start, "visible": ms(start, first), "settled": ms(start, settledAt), "main": main,
+    out(["t0": start, "visible": ms(start, first), "settled": ms(start, settledAt), "main": main, "focus": role as? String ?? "none",
          "frame": "\(Int(frame.width))x\(Int(frame.height))"])
 
 case "capture": // capture full|area: until the thumbnail is up

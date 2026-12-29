@@ -372,10 +372,10 @@ def firstopen():
 
 
 def reopen():
-    """Five Hub openings after each launch, with the window built on demand, built early, and built early without layout.
+    """Five Hub openings after each launch, with the window built on demand, built early, and built early with keyboard focus kept off search.
     These are branch builds, so the numbers are provisional: they decide what to ship, and aren't for release notes."""
     animations_on()
-    versions = ("demand", "early", "lite")
+    versions = ("demand", "early", "focus")
     print("PROVISIONAL | branch builds, not a released version", flush=True)
     for turn in range(6):
         for version in versions[turn % 3:] + versions[:turn % 3]:
@@ -393,7 +393,7 @@ def reopen():
                 if "error" in value:
                     row = {"error": f"opening {index}: {value['error']}"}
                     break
-                row[f"visible {index}"], row[f"stall {index}"] = value["visible"], value["main"]["max"]
+                row[f"visible {index}"], row[f"stall {index}"], row[f"focus {index}"] = value["visible"], value["main"]["max"], value["focus"]
             else:
                 row["MB after opening"] = memory()[0]["MB"]
             note(f"{version} reopen", row)
@@ -403,13 +403,15 @@ def reopen():
         use(version)
         launch()
         probe("watch", 5)
-        for name, openings, seconds in (("first", 1, 7), ("later", 3, 14)):
+        for name, openings, seconds in (("first", 1, 11), ("later", 3, 17)):
             path = f"{OUT}/sample-{version}-{name}.txt"
             watcher = subprocess.Popen(["sudo", "sample", NAME, str(seconds), "1", "-mayDie", "-file", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(2)
+            time.sleep(5)  # sample takes a while to start
             for _ in range(openings):
                 note(f"{version} {name} while sampled", probe("hub"))
             watcher.wait()
+            if "openHub" not in open(path, errors="replace").read():
+                note("problems", {"command": "sample", "error": f"the Hub opening isn't in {path}"})
             main_thread(path)
 
 
