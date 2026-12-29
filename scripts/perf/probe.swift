@@ -305,6 +305,9 @@ case "watch": // watch SECONDS: the longest main-thread stall while nothing is p
     sleep(UInt32(args[1])!)
     out(["main": watch.stop()])
 
+case "wiggle": // wiggle SECONDS: moves the pointer a little every 2 s, like someone using the Mac
+    for step in 0..<(Int(args[1])! / 2) { mouse(.mouseMoved, CGPoint(x: 400 + step % 2 * 20, y: 300)); sleep(2) }
+
 case "key": press(CGKeyCode(args[1])!, args.count > 2 ? hyper : []); out([:])
 
 case "images": // images FOLDER COUNT: screenshot-like PNGs and their 200-pixel previews

@@ -415,6 +415,46 @@ def reopen():
             main_thread(path)
 
 
+def idle():
+    """The Hub window built on demand or once the Mac is idle, by turns: the hold-up in the first 25 s after launch and later,
+    memory, and the first openings. Then the same with someone using the mouse. Branch builds, so the numbers are provisional."""
+    animations_on()
+    versions = ("demand", "idle")
+    print("PROVISIONAL | branch builds, not a released version", flush=True)
+
+    def started():
+        begun = launch()
+        early, late = probe("watch", 17), probe("watch", 20)
+        for value in (begun, early, late):
+            if "main" not in value:
+                return {"error": f"after launch: {value}"}
+        soon = [length for start, length in begun["main"]["stalls"] if start > begun["t0"] + 2] + [early["main"]["max"]]
+        return {"stall 2-25 s after launch": max(soon), "stall 25-45 s after launch": late["main"]["max"], "MB before opening": memory()[0]["MB"]}
+
+    for turn in range(6):
+        for version in versions[turn % 2:] + versions[:turn % 2]:
+            use(version)
+            install(1000)
+            row = started()
+            for index in range(1, 4):
+                value = probe("hub")
+                if "error" in value:
+                    row = {"error": f"opening {index}: {value['error']}"}
+                    break
+                row[f"visible {index}"], row[f"stall {index}"], row[f"focus {index}"] = value["visible"], value["main"]["max"], value["focus"]
+            note(f"{version} idle", row)
+    keys = ["stall 2-25 s after launch", "stall 25-45 s after launch", "MB before opening"]
+    medians([f"{version} idle" for version in versions], 6, keys + [f"{kind} {index}" for kind in ("visible", "stall") for index in range(1, 4)])
+    use("idle")
+    for _ in range(2):
+        install(1000)
+        moving = subprocess.Popen([os.path.join(WORK, "probe"), "wiggle", "70"], stdout=subprocess.DEVNULL)
+        note("idle while in use", started())
+        moving.terminate()
+        moving.wait()
+    medians(["idle while in use"], 2, keys)
+
+
 def medians(names, expected, keys=("shown", "landed", "png", "saved", "stall", "stallAfterShown", "copied")):
     print("RECEIPT | medians (lowest-highest), ms")
     for name in names:
@@ -676,7 +716,7 @@ def main():
         probe("key", 53)
         time.sleep(4)
     for scenario in SCENARIOS:
-        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "receipt": receipt, "released": released, "stall": stall, "firstopen": firstopen, "reopen": reopen, "script": script}[scenario]()
+        {"launch": launches, "hub": hub, "capture": captures, "memory": after_captures, "profile": profile, "motion": motion, "types": types, "classify": classify, "versus": versus, "receipt": receipt, "released": released, "stall": stall, "firstopen": firstopen, "reopen": reopen, "idle": idle, "script": script}[scenario]()
     quit_edison()
     if "problems" in results:
         sys.exit(f"FAILED: {len(results['problems'])} measurements didn't work, so this run doesn't count as clean")
