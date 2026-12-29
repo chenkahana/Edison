@@ -372,34 +372,45 @@ def firstopen():
 
 
 def reopen():
-    """Five Hub openings after each launch, with the window built on demand, built early, and built early without layout."""
+    """Five Hub openings after each launch, with the window built on demand, built early, and built early without layout.
+    These are branch builds, so the numbers are provisional: they decide what to ship, and aren't for release notes."""
+    animations_on()
     versions = ("demand", "early", "lite")
+    print("PROVISIONAL | branch builds, not a released version", flush=True)
     for turn in range(6):
         for version in versions[turn % 3:] + versions[:turn % 3]:
             use(version)
             install(1000)
-            started = launch()
-            row = {"launch stall": started["main"]["max"]} if "main" in started else {"error": f"launch: {started}"}
+            started = launch()  # watches the main thread long enough to include building the window early
+            quiet = probe("watch", 5)
+            row = {"launch stall": max(started["main"]["max"], quiet["main"]["max"])} if "main" in started and "main" in quiet else {"error": f"launch: {started} {quiet}"}
+            if "error" not in row:  # building early starts 2 s after the history loads, once launching itself is over
+                late = [length for start, length in started["main"]["stalls"] if start > started["t0"] + 2] + [quiet["main"]["max"]]
+                row["stall 2 s after launch"] = max(late)
+            row["MB before opening"] = memory()[0]["MB"]
             for index in range(1, 6):
                 value = probe("hub")
                 if "error" in value:
                     row = {"error": f"opening {index}: {value['error']}"}
                     break
                 row[f"visible {index}"], row[f"stall {index}"] = value["visible"], value["main"]["max"]
+            else:
+                row["MB after opening"] = memory()[0]["MB"]
             note(f"{version} reopen", row)
     medians([f"{version} reopen" for version in versions], 6,
-            ["launch stall"] + [f"{kind} {index}" for kind in ("visible", "stall") for index in range(1, 6)])
+            ["launch stall", "stall 2 s after launch", "MB before opening", "MB after opening"] + [f"{kind} {index}" for kind in ("visible", "stall") for index in range(1, 6)])
     for version in versions:
         use(version)
         launch()
-        probe("hub")
-        path = f"{OUT}/sample-{version}.txt"
-        watcher = subprocess.Popen(["sudo", "sample", NAME, "14", "1", "-mayDie", "-file", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(2)
-        for _ in range(3):
-            note(f"{version} while sampled", probe("hub"))
-        watcher.wait()
-        main_thread(path)
+        probe("watch", 5)
+        for name, openings, seconds in (("first", 1, 7), ("later", 3, 14)):
+            path = f"{OUT}/sample-{version}-{name}.txt"
+            watcher = subprocess.Popen(["sudo", "sample", NAME, str(seconds), "1", "-mayDie", "-file", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(2)
+            for _ in range(openings):
+                note(f"{version} {name} while sampled", probe("hub"))
+            watcher.wait()
+            main_thread(path)
 
 
 def medians(names, expected, keys=("shown", "landed", "png", "saved", "stall", "stallAfterShown", "copied")):
