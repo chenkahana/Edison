@@ -76,9 +76,9 @@ jobs:
         if: matrix.part == 'memory'
         run: python3 -u scripts/perf/run.py "/Applications/Edison - Clipboard Manager.app" "$HOME/perf" v2.7.1 memory
       - name: Captures on published builds, by turns
-        if: matrix.part == 'receipt' || matrix.part == 'released'
+        if: matrix.part == 'receipt' || contains(matrix.part, 'released')
         run: |
-          for v in ${{ matrix.part == 'released' && '2.7.0 2.7.1 2.7.3' || '2.6.0 2.7.0 2.7.1' }}; do
+          for v in ${{ matrix.part == 'hub released' && '2.7.3 2.7.4' || matrix.part == 'released' && '2.7.0 2.7.1 2.7.3' || '2.6.0 2.7.0 2.7.1' }}; do
             mkdir -p "$HOME/perf/apps/$v" "$HOME/perf/mnt-$v"
             gh release download v$v -p Edison.dmg -D "$HOME/perf/apps/$v"
             hdiutil attach -nobrowse -readonly -mountpoint "$HOME/perf/mnt-$v" "$HOME/perf/apps/$v/Edison.dmg" > /dev/null
@@ -87,7 +87,7 @@ jobs:
             echo "$v is $(defaults read "$HOME/perf/apps/$v/Edison - Clipboard Manager.app/Contents/Info.plist" CFBundleShortVersionString)"
           done
           rm -rf "/Applications/Edison - Clipboard Manager.app"
-          python3 -u scripts/perf/run.py "$HOME/perf/apps/2.7.1/Edison - Clipboard Manager.app" "$HOME/perf" published ${{ matrix.part }}
+          python3 -u scripts/perf/run.py "$(ls -d "$HOME"/perf/apps/*/*.app | head -1)" "$HOME/perf" published ${{ matrix.part == 'hub released' && 'idle' || matrix.part }}
       - name: Local builds by turns
         if: matrix.part == 'stall' || matrix.part == 'firstopen' || matrix.part == 'reopen' || matrix.part == 'idle'
         env:

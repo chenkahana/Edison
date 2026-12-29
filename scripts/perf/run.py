@@ -417,10 +417,16 @@ def reopen():
 
 def idle():
     """The Hub window built on demand or once the Mac is idle, by turns: the hold-up in the first 25 s after launch and later,
-    memory, and the first openings. Then the same with someone using the mouse. Branch builds, so the numbers are provisional."""
+    memory, and the first openings. Then the same with someone using the mouse. Branch builds are provisional; "published" compares
+    the released 2.7.3 and 2.7.4."""
     animations_on()
-    versions = ("demand", "idle")
-    print("PROVISIONAL | branch builds, not a released version", flush=True)
+    published = LABEL == "published"
+    versions, rounds = (("2.7.3", "2.7.4"), 8) if published else (("demand", "idle"), 6)
+    if published:
+        for version in versions:
+            check_version(version)
+    else:
+        print("PROVISIONAL | branch builds, not a released version", flush=True)
 
     def started():
         begun = launch()
@@ -431,7 +437,7 @@ def idle():
         soon = [length for start, length in begun["main"]["stalls"] if start > begun["t0"] + 2] + [early["main"]["max"]]
         return {"stall 2-25 s after launch": max(soon), "stall 25-45 s after launch": late["main"]["max"], "MB before opening": memory()[0]["MB"]}
 
-    for turn in range(6):
+    for turn in range(rounds):
         for version in versions[turn % 2:] + versions[:turn % 2]:
             use(version)
             install(1000)
@@ -444,8 +450,8 @@ def idle():
                 row[f"visible {index}"], row[f"stall {index}"], row[f"focus {index}"] = value["visible"], value["main"]["max"], value["focus"]
             note(f"{version} idle", row)
     keys = ["stall 2-25 s after launch", "stall 25-45 s after launch", "MB before opening"]
-    medians([f"{version} idle" for version in versions], 6, keys + [f"{kind} {index}" for kind in ("visible", "stall") for index in range(1, 4)])
-    use("idle")
+    medians([f"{version} idle" for version in versions], rounds, keys + [f"{kind} {index}" for kind in ("visible", "stall") for index in range(1, 4)])
+    use(versions[1])
     for _ in range(2):
         install(1000)
         moving = subprocess.Popen([os.path.join(WORK, "probe"), "wiggle", "70"], stdout=subprocess.DEVNULL)
@@ -501,14 +507,18 @@ def receipt():
             + ["2.6.0 edited copy", "2.7.1 edited copy"], 6)
 
 
+def check_version(version):
+    found = sh("defaults", "read", f"{WORK}/apps/{version}/{NAME}.app/Contents/Info.plist", "CFBundleShortVersionString").stdout.strip()
+    if found != version:
+        sys.exit(f"FAILED: the app for {version} says it is {found}")
+
+
 def released():
     """Published 2.7.0, 2.7.1 and 2.7.3 by turns on one Mac: 5K captures, then copying an edited one."""
     animations_on()
     versions = ("2.7.0", "2.7.1", "2.7.3")
     for version in versions:
-        found = sh("defaults", "read", f"{WORK}/apps/{version}/{NAME}.app/Contents/Info.plist", "CFBundleShortVersionString").stdout.strip()
-        if found != version:
-            sys.exit(f"FAILED: the app for {version} says it is {found}")
+        check_version(version)
     for turn in range(6):
         for version in versions[turn % 3:] + versions[:turn % 3]:
             use(version)
