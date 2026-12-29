@@ -62,6 +62,42 @@ struct WindowRouterTests {
                 "isHubPresented must be true after toggleHub on a closed hub")
     }
 
+    @MainActor
+    @Test("A Hub window made before it is first opened doesn't count as open")
+    func preparedHubWindowIsNotPresented() {
+        let router = makeRouter()
+        let window = HubPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        router.registerHubWindow(window)
+        #expect(!window.isVisible)
+        #expect(!router.isHubPresented)
+    }
+
+    @MainActor
+    @Test("The Hub's window starts with the keyboard on its key handler, not on search")
+    func hubWindowStartsOnKeyHandler() {
+        let window = HubPanel(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: HubWindowAccessor(
+            focusedField: nil, onResolveWindow: { _ in }, onMoveCommand: { _ in }, onConfirmSelection: {},
+            onConfirmPlainTextSelection: {}, onDismiss: {}, onCancel: {}, onFocusSearch: {}, onTypeSearch: { _ in },
+            onBeginSearchComposition: {}, onDeleteSearchCharacter: {}, onDeleteItem: {}, onQuickLook: {},
+            onQuickPaste: { _ in }, onToggleCollectionAtIndex: { _ in }, onCycleCollection: { _ in }, onNewCollection: {},
+            onEditItem: {}, onOpenItem: {}, onUndo: {}, onCommandHeldChanged: { _ in }
+        ))
+        window.contentView?.layoutSubtreeIfNeeded()
+        #expect(window.initialFirstResponder is HubWindowAccessor.HubWindowReaderView)
+    }
+
+    @Test("The Hub is only built early while nobody is using the Mac")
+    func hubIsPreparedWhenIdle() {
+        #expect(HubPreparation.wait(sinceLoad: 2, sinceInput: 60, isInUse: false) == 28)
+        #expect(HubPreparation.wait(sinceLoad: 60, sinceInput: 4, isInUse: false) == 6)
+        #expect(HubPreparation.wait(sinceLoad: 60, sinceInput: 9.9, isInUse: false) == 1)
+        #expect(HubPreparation.wait(sinceLoad: 60, sinceInput: 60, isInUse: true) == 10)
+        #expect(HubPreparation.wait(sinceLoad: 60, sinceInput: 60, isInUse: false) == nil)
+    }
+
     // MARK: - Test 2: toggleHub closes hub when window exists
 
     /// When hubRequestedVisible is true (hub was opened), a second toggleHub

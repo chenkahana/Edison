@@ -426,7 +426,8 @@ final class WindowRouter {
     }
 
     private func isWindowPresented(_ window: NSWindow) -> Bool {
-        window.isVisible || window.occlusionState.contains(.visible) || window.isKeyWindow
+        // Not the occlusion state: the Hub's window exists before it is first opened, and only being on screen counts.
+        window.isVisible || window.isKeyWindow
     }
 }
 
