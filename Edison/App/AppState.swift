@@ -314,12 +314,15 @@ final class AppState: ObservableObject {
             }
             self.captureThumbnail.show(
                 draft: session.draft,
-                image: session.decodedImage,
+                image: session.shownImage,
                 on: screen,
                 fadeIn: fadeIn
-            ) { [weak self] in
-                // A click on the thumbnail carries it from the thumbnail's frame to the editor canvas.
-                self?.captureCoordinator.openEditor(for: session.duplicateForEditing(), from: .thumbnail)
+            ) { [weak self, decoded = session.decodedImage] in
+                // A click on the thumbnail carries it from the thumbnail's frame to the editor canvas. The editor takes
+                // over the decoded capture, which the session itself doesn't keep.
+                withExtendedLifetime(decoded) {
+                    self?.captureCoordinator.openEditor(for: session.duplicateForEditing(), from: .thumbnail)
+                }
             }
         }
         captureCoordinator.thumbnailHold = { [weak self] session, displayID in
@@ -330,10 +333,12 @@ final class AppState: ObservableObject {
             // Clicks on the landing spot retarget the carrier; a right swipe takes the thumbnail from the carrier.
             self.captureThumbnail.hold(
                 draft: session.draft,
-                image: session.decodedImage,
+                image: session.shownImage,
                 on: screen,
-                onOpen: { [weak self] in
-                    self?.captureCoordinator.openEditor(for: session.duplicateForEditing(), from: .thumbnail)
+                onOpen: { [weak self, decoded = session.decodedImage] in
+                    withExtendedLifetime(decoded) {
+                        self?.captureCoordinator.openEditor(for: session.duplicateForEditing(), from: .thumbnail)
+                    }
                 },
                 carrierRectForSwipe: { [weak self] in
                     self?.captureCoordinator.thumbnailSwipedWhileHeld()

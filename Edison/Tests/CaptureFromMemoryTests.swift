@@ -71,7 +71,7 @@ struct CaptureFromMemoryTests {
         }
     }
 
-    @Test("The thumbnail appears before the PNG exists, then the capture is saved and copied once")
+    @Test("The thumbnail doesn't wait for the PNG, and the capture is saved and copied once")
     func thumbnailFirst() async throws {
         let recorder = Recorder()
         defer { cleanUp(recorder) }
@@ -150,6 +150,53 @@ struct CaptureFromMemoryTests {
         #expect(copy.width == 23)
         #expect(copy.height == 17)
         #expect(try pixels(copy) == pixels(area))
+    }
+
+    @Test("The copy for showing is in the display's colours and looks the same")
+    func copyForShowing() throws {
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let source = try gradient()
+        let copy = ImageProcessing.detachedCopy(of: source, displaySpace: p3)
+        #expect(copy.colorSpace?.name == p3.name)
+        #expect(copy.width == source.width && copy.height == source.height)
+        // Checked as stored. Converting back to sRGB to compare would magnify the rounding of dark colours.
+        let before = [UInt8](try pixels(source))
+        let stored = [UInt8](try #require(copy.dataProvider?.data) as Data)
+        var checked = 0, furthest = 0.0
+        for pixel in 0..<copy.width * copy.height where before[pixel * 4 + 3] == 255 {
+            let rgb = before[pixel * 4..<pixel * 4 + 3].map { CGFloat($0) / 255 }
+            let exact = try #require(CGColor(srgbRed: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1)
+                .converted(to: p3, intent: .defaultIntent, options: nil)?.components)
+            let offset = pixel / copy.width * copy.bytesPerRow + pixel % copy.width * 4 // blue, green, red, alpha
+            for channel in 0..<3 {
+                furthest = max(furthest, abs(Double(exact[channel]) * 255 - Double(stored[offset + 2 - channel])))
+            }
+            checked += 1
+        }
+        #expect(checked >= copy.width * copy.height / 2)
+        #expect(furthest <= 1)
+    }
+
+    @Test("The thumbnail gets a picture of its own, and the session keeps the captured pixels")
+    func shownImage() async throws {
+        let recorder = Recorder()
+        defer { cleanUp(recorder) }
+        let coordinator = makeCoordinator(recorder)
+        let source = try gradient()
+        var shownSize: CGSize?
+        var keepsCapture = false
+        coordinator.showThumbnail = { session, _, _ in
+            shownSize = session.shownImage?.size
+            let decoded = session.decodedImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            keepsCapture = decoded?.colorSpace == source.colorSpace && decoded?.width == source.width
+        }
+
+        await coordinator.handleCaptureResult(
+            .captured(CapturedImage(source, pointSize: CGSize(width: 30, height: 20)), displayID: nil, rect: nil)
+        )
+
+        #expect(shownSize == CGSize(width: 30, height: 20))
+        #expect(keepsCapture)
     }
 
     private func pixels(_ image: CGImage) throws -> Data {
