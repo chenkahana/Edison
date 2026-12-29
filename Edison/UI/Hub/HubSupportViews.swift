@@ -777,6 +777,8 @@ struct HubWindowAccessor: NSViewRepresentable {
             }
             self.window?.delegate = nil
             self.readerView = view
+            // Without this, a window built before it is first shown gives search the keyboard on every opening.
+            window?.initialFirstResponder = view
             self.window = window
             self.window?.delegate = self
             parent.onResolveWindow(window)
