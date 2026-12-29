@@ -89,6 +89,15 @@ struct WindowRouterTests {
         #expect(window.initialFirstResponder is HubWindowAccessor.HubWindowReaderView)
     }
 
+    @Test("The Hub is only built early while nobody is using the Mac")
+    func hubIsPreparedWhenIdle() {
+        #expect(HubPreparation.wait(sinceLoad: 2, sinceInput: 60, isInUse: false) == 28)
+        #expect(HubPreparation.wait(sinceLoad: 60, sinceInput: 4, isInUse: false) == 6)
+        #expect(HubPreparation.wait(sinceLoad: 60, sinceInput: 9.9, isInUse: false) == 1)
+        #expect(HubPreparation.wait(sinceLoad: 60, sinceInput: 60, isInUse: true) == 10)
+        #expect(HubPreparation.wait(sinceLoad: 60, sinceInput: 60, isInUse: false) == nil)
+    }
+
     // MARK: - Test 2: toggleHub closes hub when window exists
 
     /// When hubRequestedVisible is true (hub was opened), a second toggleHub

@@ -29,7 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appState.windowRouter = windowRouter
         windowRouter.setOpenHubAction { [weak self] in self?.makeHubWindow() }
         windowRouter.setOpenEditorAction { [weak self] in self?.makeEditorWindow() }
-        appState.onHistoryLoaded = { [weak self] in self?.prepareHubSoon() }
+        appState.onHistoryLoaded = { [weak self] in self?.prepareHubWhenIdle() }
         showFirstRunIfNeeded()
         statusController = StatusBarController(
             actions: .init(
@@ -104,13 +104,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    /// Building the Hub blocks the main thread for up to a second, so it happens shortly after launch instead of the
-    /// first time the Hub is opened. It stays off screen.
-    private func prepareHubSoon() {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            guard let self, self.hubWindow == nil else { return }
-            self.makeHubWindow()
-        }
+    /// Building the Hub blocks the main thread for up to a second. It happens while nobody is using the Mac, so neither the
+    /// first opening nor a capture waits for it. The window stays off screen. Opening the Hub first builds it as before.
+    private func prepareHubWhenIdle(loadedAt: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        guard hubWindow == nil else { return }
+        let wait = HubPreparation.wait(
+            sinceLoad: ProcessInfo.processInfo.systemUptime - loadedAt,
+            sinceInput: HubPreparation.secondsSinceInput,
+            isInUse: NSApp.keyWindow != nil
+        )
+        guard let wait else { return makeHubWindow() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.prepareHubWhenIdle(loadedAt: loadedAt) }
     }
 
     private func makeHubWindow() {
@@ -222,6 +226,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !flag else { return false }
         windowRouter.openHub()
         return true
+    }
+}
+
+/// When to build the Hub's window before it is first opened.
+enum HubPreparation {
+    static let secondsAfterLoad: TimeInterval = 30
+    static let secondsWithoutInput: TimeInterval = 10
+
+    /// Seconds since the last key, click, scroll or pointer move in any app.
+    static var secondsSinceInput: TimeInterval {
+        guard let anyInput = CGEventType(rawValue: ~0) else { return 0 }
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput)
+    }
+
+    /// How long to wait before looking again, or nil to build it now. `isInUse` is whether an Edison window has the keyboard.
+    static func wait(sinceLoad: TimeInterval, sinceInput: TimeInterval, isInUse: Bool) -> TimeInterval? {
+        let wait = max(secondsAfterLoad - sinceLoad, secondsWithoutInput - sinceInput)
+        if wait > 0 { return max(wait, 1) }
+        return isInUse ? secondsWithoutInput : nil
     }
 }
 
