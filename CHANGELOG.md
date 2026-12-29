@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.7.4 — unreleased
+## 2.7.4 — 2026-12-29
 
 - Edison gets the Hub ready while your Mac is idle, so opening it for the first time takes less time.
 
