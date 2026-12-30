@@ -1,13 +1,13 @@
 # Performance
 
-What Edison's speed and memory were in December 2026, what changed in 2.7.1 and 2.7.3, and what to do next.
+What Edison's speed and memory were in December 2026, what changed in 2.7.1, 2.7.3 and 2.7.4, and what to do next.
 
 Unless a line says otherwise, numbers are from a GitHub virtual Mac (VirtualMac2,1: Apple M1, 3 cores, 7 GB, macOS 15.8.3)
 with a made-up history. Settings allows up to 2,500 entries; 10,000 is a stress test. These Macs vary in speed from one
 job to the next, so only numbers from the same job are a fair before and after. Scrolling, launching after a restart and the
 on-device text model need a real Mac.
 
-## What changed in 2.7.1 and 2.7.3
+## What changed in 2.7.1, 2.7.3 and 2.7.4
 
 Numbers for a change are only quoted here once they are measured on the released build.
 
@@ -71,6 +71,30 @@ The report measured 1.2–1.5 s on a macOS 27.3 virtual machine; this Mac didn't
 (126–368) in 2.7.0, 149 ms (133–335) in 2.7.1 and 155 ms (105–279) in 2.7.3. That was another Mac, so don't compare it with
 the table above.
 
+### Opening the Hub
+
+[#222](https://github.com/chenkahana/Edison/pull/222), in 2.7.4, builds the Hub window before it is first opened, once the Mac
+is idle: at least 30 s after the history has loaded, with no input in any app for 10 s and no Edison window using the keyboard.
+If the Hub is opened before that, it is built then, as in 2.7.3.
+
+Published builds by turns on one Mac, in [one job](https://github.com/chenkahana/Edison/actions/runs/52587048355): eight rounds,
+1,000 entries, animations on, and the Mac left idle after each launch until the window was built. Medians, with the lowest and
+highest:
+
+| | 2.7.3 | 2.7.4 |
+|---|---|---|
+| First Hub opening until visible | 630 ms (456–1071) | 374 ms (296–469) |
+| Longest stall, 2–25 s after launch | 7 ms (5–24) | 8 ms (7–17) |
+| Longest stall, 25–45 s after launch, when 2.7.4 builds the window | 10 ms (6–13) | 355 ms (305–642) |
+| Memory before the Hub is opened | 19 MB (18–20) | 35 MB (33–36) |
+
+- The first opening was faster in 2.7.4 in all eight rounds. The second and third take about as long in both versions.
+- The cost is a stall while the Mac is idle, about 355 ms. Two of the eight launches were slower: 563 and 642 ms. Someone who
+  comes back to Edison during it waits for the rest of it.
+- The other cost is about 16 MB more memory, from then until the Hub is first opened.
+- With the pointer kept moving, in two launches of 2.7.4, the window wasn't built: no stall was longer than 17 ms, and memory
+  was 19–20 MB.
+
 ## Baseline
 
 | | 1,000 entries | 10,000 entries | Version |
@@ -118,7 +142,7 @@ Separate steps, timed on their own:
 | | What | What it costs now | Expected win | Size | Proof |
 |---|---|---|---|---|---|
 | 1 | Prepare a 5K capture's picture off the main thread ([#218](https://github.com/chenkahana/Edison/pull/218)) | Stalled the main thread for 220 ms in 2.7.1 | 26 ms in 2.7.3 | Done in 2.7.3 | The captures above |
-| 2 | Build the Hub window before it is first opened | First opening takes 0.5–1.8 s, and the main thread is blocked for 0.4–1.0 s of it | First opening close to a later one, about 0.25–0.4 s | A day | First openings by turns on one Mac; memory after launch must not grow much |
+| 2 | Build the Hub window before it is first opened ([#222](https://github.com/chenkahana/Edison/pull/222)) | First opening took 630 ms in 2.7.3 | 374 ms in 2.7.4, for a stall while idle and 16 MB | Done in 2.7.4 | Opening the Hub, above |
 | 3 | Shorten the capture's landing animation | About 250–280 ms per capture | Whatever is cut from it | Under a day, a design decision | Capture to landed thumbnail |
 | 4 | Do less on the main thread after a copy | Stalls of up to 85 ms at 1,000 entries and 170 ms at 10,000; about 10% of the main thread during copies goes to picking the next item to analyse | Not estimated | A day | Longest stall over six copies |
 | 5 | Find out what is left of a keypress | Not measured on a released build yet | Not known until profiled | A day to find out | Time per key |
@@ -131,4 +155,4 @@ without a full-text index. It becomes worth it if the history limit grows well p
 
 The tools are on the `perf/measure` branch, under `scripts/perf`. Every push there starts a job on a Mac, unless the commit
 message contains `[skip ci]`. `run.py` has the scenarios, `versus` runs two builds by turns, and `receipt` and
-`released` time captures on published builds.
+`released` time captures on published builds. `idle` times Hub openings.
